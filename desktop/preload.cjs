@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const actions = [
   "start", "openFolder", "selectProject", "newProject", "connect", "configureConnection",
+  "projectLocation", "chooseProjectLocation", "listTemplates", "importTemplates", "removeTemplate",
   "openOverleaf", "reveal", "refresh", "read", "save", "recoverSource", "createFile", "configureBuild",
   "fetch", "integrate", "push", "build", "exportPdf", "savePreferences", "copyMcpConfig", "close",
   "searchProject", "projectSymbols", "syncToPdf", "syncToSource", "captureShortcuts",
@@ -21,6 +22,7 @@ const api = Object.fromEntries(actions.map(action => [
 contextBridge.exposeInMainWorld("quire", {
   ...api,
   dropFiles: (id, folder, files) => invoke("dropFiles", id, folder, files.map(file => webUtils.getPathForFile(file)).filter(Boolean)),
+  dropTemplates: files => invoke("dropTemplates", files.map(file => webUtils.getPathForFile(file)).filter(Boolean)),
   platform: process.platform,
   onCommand: callback => ipcRenderer.on("quire:command", (_event, name) => callback(name)),
   onPrepareClose: callback => ipcRenderer.on("quire:prepare-close", () => callback()),

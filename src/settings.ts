@@ -1,4 +1,5 @@
 import type { Appearance, Preferences } from "./api";
+import { editorFonts } from "../desktop/editor-fonts.mjs";
 import { field, select, value } from "./controls";
 import { icon } from "./icons";
 import type { Icon } from "./icons";
@@ -95,9 +96,16 @@ export function settingsView(
   }
 
   category("appearance", "Appearance", "columns2", [appearanceChoices(preferences.appearance)]);
+  const font = select("Editor font", "font", editorFonts, preferences.editorFont);
+  const fontChoice = font.querySelector("select")!;
+  const fontPreview = document.createElement("code");
+  fontPreview.className = "editor-font-preview";
+  fontPreview.textContent = "\\section{Zażółć gęślą jaźń} · 0O 1l";
+  fontPreview.dataset.font = preferences.editorFont;
+  fontChoice.addEventListener("change", () => { fontPreview.dataset.font = fontChoice.value; });
   category("editor", "Editor", "fileCode", [
     select("Keymap", "keymap", [["standard", "Standard"], ["vim", "Vim"]], preferences.vimMode ? "vim" : "standard"),
-    select("Editor font", "font", [["plex", "IBM Plex Mono"], ["system", "System monospace"]], preferences.editorFont),
+    font, fontPreview,
     select("Text size", "size", Array.from({ length: 12 }, (_, index) => [String(index + 11), `${index + 11} px`]), String(preferences.editorSize)),
     select("Line spacing", "spacing", [["1.4", "Compact"], ["1.65", "Standard"], ["1.85", "Relaxed"]], String(preferences.lineHeight)),
     select("Indentation", "tab-size", [["2", "2 spaces"], ["4", "4 spaces"], ["8", "8 spaces"]], String(preferences.tabSize)),

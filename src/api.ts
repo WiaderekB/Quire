@@ -1,4 +1,5 @@
-import type { TemplateId } from "../desktop/templates.mjs";
+import type { EditorFont } from "../desktop/editor-fonts.mjs";
+import type { Template } from "../desktop/templates.mjs";
 import type { Heading, SourceLocation, SymbolLocation } from "../desktop/latex-symbols.mjs";
 
 export type Engine = "pdflatex" | "xelatex" | "lualatex";
@@ -26,7 +27,7 @@ export type Preferences = {
   autoCompile: boolean;
   compileDelay: 600 | 1000 | 1600;
   vimMode: boolean;
-  editorFont: "plex" | "system";
+  editorFont: EditorFont;
   lineHeight: 1.4 | 1.65 | 1.85;
   autoCloseBrackets: boolean;
   activeLine: boolean;
@@ -46,6 +47,7 @@ export type ProjectMatch = SourceLocation & { excerpt: string; offset: number; l
 export type PdfPoint = { page: number; x: number; y: number };
 export type PdfLocation = PdfPoint & { width: number; height: number };
 export type ImportedFiles = { workspace: Workspace; added: string[]; skipped: string[]; error?: string };
+export type ImportedTemplates = { added: Template[]; skipped: { name: string; reason: string }[] };
 export type DropResult = ({ kind: "import" } & ImportedFiles) | { kind: "project"; workspace: Workspace; openFile?: string };
 
 export interface QuireApi {
@@ -56,10 +58,14 @@ export interface QuireApi {
   copyMcpConfig(id: string, write: boolean): Promise<void>;
   openFolder(): Promise<Workspace | null>;
   selectProject(id: string): Promise<Workspace>;
-  newProject(details: {
-    name: string; title: string; author: string; course: string; template: TemplateId;
-  }): Promise<Workspace>;
-  connect(link: string, token: string, name: string): Promise<Workspace>;
+  projectLocation(): Promise<string>;
+  chooseProjectLocation(current: string): Promise<string | null>;
+  listTemplates(): Promise<Template[]>;
+  importTemplates(): Promise<ImportedTemplates | null>;
+  dropTemplates(files: File[]): Promise<ImportedTemplates>;
+  removeTemplate(id: string): Promise<boolean>;
+  newProject(details: { name: string; location: string; template: string }): Promise<Workspace>;
+  connect(link: string, token: string, name: string, location: string): Promise<Workspace>;
   configureConnection(id: string, token: string, auto: boolean): Promise<Project>;
   openOverleaf(id: string): Promise<void>;
   reveal(id: string, relative?: string): Promise<void>;

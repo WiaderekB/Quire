@@ -21,8 +21,8 @@ export function projectSearch(root: HTMLElement, open: (match: ProjectMatch) => 
     const revision = ++generation;
     const query = input.value;
     const current = id;
-    if (!current || !query.trim()) {
-      clear(current ? "Enter text to search this project." : "Open a project first.");
+    if (!current || !query) {
+      clear("");
       return;
     }
     timer = window.setTimeout(async () => {

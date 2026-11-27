@@ -3,6 +3,7 @@ import check from "lucide/icons/check.svg?raw";
 import chevronDown from "lucide/icons/chevron-down.svg?raw";
 import chevronLeft from "lucide/icons/chevron-left.svg?raw";
 import chevronRight from "lucide/icons/chevron-right.svg?raw";
+import chevronUp from "lucide/icons/chevron-up.svg?raw";
 import circleAlert from "lucide/icons/circle-alert.svg?raw";
 import cloud from "lucide/icons/cloud.svg?raw";
 import cloudCheck from "lucide/icons/cloud-check.svg?raw";
@@ -34,7 +35,7 @@ import upload from "lucide/icons/upload.svg?raw";
 import x from "lucide/icons/x.svg?raw";
 
 const icons = {
-  bookOpen, check, chevronDown, chevronLeft, chevronRight, circleAlert, cloud, cloudCheck, columns2, crosshair,
+  bookOpen, check, chevronDown, chevronLeft, chevronRight, chevronUp, circleAlert, cloud, cloudCheck, columns2, crosshair,
   download, externalLink, file, fileCode, fileText, files, folder, folderOpen, gear, list, minus,
   panelLeft, pin, play, plus, refresh, rows2, scan, search, settings, terminal, triangleAlert, upload, x,
 };

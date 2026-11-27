@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { on, once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,7 +8,12 @@ import { setTimeout as delay } from "node:timers/promises";
 const executable = process.argv[2];
 if (!executable) throw new Error("Pass the path to the extracted Quire executable.");
 
-const profile = await mkdtemp(path.join(tmpdir(), "quire-release-"));
+const profile = await realpath(await mkdtemp(path.join(tmpdir(), "quire-release-")));
+const name = "Release Smoke Test";
+const project = { id: "smoke", name, root: path.join(profile, name), main: "main.tex", engine: "pdflatex" };
+await mkdir(project.root);
+await writeFile(path.join(project.root, "main.tex"), "\\documentclass{article}\n\\begin{document}\nQuire release smoke test.\n\\end{document}\n");
+await writeFile(path.join(profile, "workspace.json"), JSON.stringify({ active: project.id, projects: [project] }));
 const app = spawn(executable, ["--remote-debugging-port=0", `--user-data-dir=${profile}`], {
   stdio: ["ignore", "inherit", "pipe"],
 });
@@ -62,11 +67,10 @@ try {
   socket = new WebSocket(page.webSocketDebuggerUrl);
   await once(socket, "open", { signal: AbortSignal.timeout(5_000) });
   await waitFor(() => evaluate(`
-    document.querySelector("#project-name")?.textContent === "Field Notes" &&
-    document.querySelector(".cm-content")?.isContentEditable &&
-    !!document.querySelector(".pdf-page canvas")
-  `), "the example project, editor, and PDF preview");
-  console.log("Quire opened the example project with the editor and PDF preview.");
+    document.querySelector("#project-name")?.textContent === ${JSON.stringify(name)} &&
+    document.querySelector(".cm-content")?.textContent.includes("Quire release smoke test.")
+  `), "the project and source editor");
+  console.log("Quire opened the project and its source file.");
 
   await evaluate('document.querySelector("#build").click()');
   await waitFor(async () => {
@@ -76,7 +80,7 @@ try {
     }
     return status === "PDF up to date" && await evaluate('!!document.querySelector(".textLayer span")');
   }, "a successful LaTeX build with selectable PDF text", 65_000);
-  console.log("Quire compiled the example in the packaged app and rendered the new PDF.");
+  console.log("Quire compiled the project in the packaged app and rendered the PDF.");
 } finally {
   socket?.close();
   app.kill();

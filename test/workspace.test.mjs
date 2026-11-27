@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { buildDiagnostics } from "../desktop/diagnostics.mjs";
 import { listWorkspace } from "../desktop/files.mjs";
 import { compileProject } from "../desktop/latex.mjs";
-import { importProjectFiles, moveProjectEntry } from "../desktop/project-files.mjs";
+import { createProjectDirectory, importProjectFiles, moveProjectEntry } from "../desktop/project-files.mjs";
 import { indexProject, searchSources } from "../desktop/project-navigation.mjs";
+import { importTemplate, importTemplates, listTemplates, projectTemplate, removeTemplate } from "../desktop/template-library.mjs";
 import { validateShortcuts } from "../desktop/shortcuts.mjs";
 import { pdfToSource, sourceToPdf, texEnvironment } from "../desktop/synctex.mjs";
 
@@ -79,7 +80,64 @@ test("shortcut overrides are checked against native commands and each other", ()
   assert.throws(() => validateShortcuts({ build: "Enter" }, true), /Command or Control/);
 });
 
+test("named projects reserve a selected destination and keep existing folders intact", async t => {
+  const directory = await sandbox(t);
+  const populate = text => root => writeFile(path.join(root, "main.tex"), text);
+  const results = await Promise.allSettled([
+    createProjectDirectory(directory, "Field Guide", populate("first")),
+    createProjectDirectory(directory, "Field Guide", populate("second")),
+  ]);
+  assert.deepEqual(results.map(result => result.status).sort(), ["fulfilled", "rejected"]);
+  assert.match(results.find(result => result.status === "rejected").reason.message, /already exists/);
+  assert.match(await readFile(path.join(directory, "Field Guide/main.tex"), "utf8"), /^(first|second)$/);
+  await assert.rejects(createProjectDirectory(directory, "../outside", populate("outside")), /valid folder name/);
+  await assert.rejects(createProjectDirectory(directory, "Incomplete", async root => {
+    await populate("partial")(root);
+    throw new Error("Write interrupted");
+  }), /Write interrupted/);
+  assert.deepEqual(await readdir(directory), ["Field Guide"]);
+});
+
+test("imported LaTeX classes are copied into projects and managed separately", async t => {
+  const directory = await sandbox(t);
+  const library = path.join(directory, "Templates");
+  const source = path.join(directory, "conference.cls");
+  const contents = "\\NeedsTeXFormat{LaTeX2e}\n\\ProvidesClass{conference}\n\\LoadClass{article}\n";
+  await writeFile(source, contents);
+  const imported = await importTemplate(library, source);
+  await assert.rejects(importTemplate(library, source), /already in your library/);
+  assert.deepEqual((await listTemplates(library)).filter(entry => entry.imported), [imported]);
+  const otherClass = path.join(directory, "note.cls");
+  await writeFile(otherClass, contents.replace("{conference}", "{note}"));
+  const batch = await importTemplates(library, [source, path.join(directory, "wrong.tex"), otherClass]);
+  assert.deepEqual(batch.added.map(entry => entry.className), ["note"]);
+  assert.deepEqual(batch.skipped.map(entry => entry.name), ["conference.cls", "wrong.tex"]);
+  const project = await projectTemplate(library, imported.id, "Design & Research");
+  assert.match(project["main.tex"], /\\documentclass\{conference\}/);
+  assert.ok(project["main.tex"].includes("Design \\& Research"));
+  assert.equal(project["conference.cls"], contents);
+  assert.equal(await removeTemplate(library, imported.id, () => false), false);
+  assert.equal(await removeTemplate(library, imported.id, () => true), true);
+  await assert.rejects(projectTemplate(library, imported.id, "Missing"), /no longer in the template library/);
+  assert.equal(await readFile(source, "utf8"), contents);
+  assert.equal(project["conference.cls"], contents);
+});
+
 const available = ["latexmk", "pdflatex", "synctex"].every(tool => !spawnSync(tool, ["--version"], { env: texEnvironment() }).error);
+test("all starting projects compile offline with the base LaTeX classes", { skip: !available }, async t => {
+  const parent = await sandbox(t);
+  const templates = await listTemplates(path.join(parent, "unused"));
+  for (const id of ["", ...templates.map(template => template.id)]) {
+    const files = await projectTemplate(parent, id, "Zażółć & Co.$");
+    const root = await createProjectDirectory(parent, id || "blank", async staging => {
+      for (const [name, contents] of Object.entries(files)) await writeFile(path.join(staging, name), contents);
+    });
+    const result = await compileProject(root, "main.tex", "pdflatex");
+    assert.equal(result.ok, true, `${id || "blank"}: ${result.log}`);
+    assert.ok(result.bytes.length > 0);
+  }
+});
+
 test("real LaTeX builds map included source to PDF and expose actionable errors", { skip: !available }, async t => {
   const root = await sandbox(t);
   await mkdir(path.join(root, "sections"));

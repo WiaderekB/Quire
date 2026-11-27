@@ -28,7 +28,7 @@ Editing and autosave work offline. Install `latexmk` and the TeX packages your p
 
 - **Write.** Choose Standard or Vim keybindings, search across the project, and complete LaTeX commands, labels, citations, and file paths. Pin, reorder, or reopen tabs. Quick Open finds files, recent projects, headings, and commands.
 - **Compile.** Choose pdfLaTeX, XeLaTeX, or LuaLaTeX. Jump directly from a build issue to the offending line. SyncTeX connects source and PDF in both directions, and automatic compilation keeps the preview current while you edit.
-- **Organize.** Preview an article, lab report, or coursework template before starting. Drag in files, move them between folders, or use the editor toolbar to insert a section, equation, or table.
+- **Organize.** Create a named project in a folder you choose. Start with a blank document, a built-in class for an article, report, book, or letter, or import your own `.cls` files into the template library.
 - **Sync.** Use **Connect Overleaf** with a project URL and a Git token. Your edits save to disk first and sync back to the original project. Overleaf Cloud requires Git access on the project. Self-hosted Overleaf requires Server Pro with Git Bridge. [Overleaf Git integration](https://docs.overleaf.com/integrations-and-add-ons/git-integration-and-github-synchronization/git-integration) · [Server Pro Git Bridge](https://docs.overleaf.com/on-premises/configuration/overleaf-toolkit/server-pro-only-configuration/git-integration)
 - **Connect an AI client.** Under **Settings → MCP for AI**, copy the local server configuration for a single project. The server requires Node.js 24 and provides read access by default. Enable source edits when you need them.
 
@@ -48,6 +48,6 @@ pnpm install --frozen-lockfile
 pnpm start
 ```
 
-Quire opens with an editable sample paper and a PDF. Run `pnpm build` and `pnpm test` to check changes locally. The integration tests use a disposable HTTPS Git remote and an MCP client. The Git test requires OpenSSL.
+On first launch, create a project or open an existing LaTeX folder. Run `pnpm build` and `pnpm test` to check changes locally. The integration tests use a disposable HTTPS Git remote and an MCP client. The Git test requires OpenSSL.
 
 [User guide and shortcuts](docs/usage.md) · [Build and release guide](docs/releasing.md) · [Report a bug](https://github.com/WiaderekB/Quire/issues/new?template=bug-report.yml)

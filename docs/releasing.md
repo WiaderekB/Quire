@@ -69,4 +69,4 @@ The script builds a universal app with hardened runtime, signs the DMG, submits 
 
 ## Test a published Linux release
 
-Run **Verify Linux release** in GitHub Actions with the published tag. The workflow downloads the two archives, verifies their checksums, and launches each on a native Ubuntu 24.04 runner. It opens the bundled project and builds a PDF with the installed LaTeX tools. [Linux installation guide](install-linux.md)
+Run **Verify Linux release** in GitHub Actions with the published tag. The workflow downloads the two archives, verifies their checksums, and launches each on a native Ubuntu 24.04 runner. It opens a disposable project and builds a PDF with the installed LaTeX tools. [Linux installation guide](install-linux.md)

@@ -1,7 +1,12 @@
 import "@fontsource/ibm-plex-mono/latin-400.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
+import "@fontsource/ibm-plex-mono/latin-ext-400.css";
+import "@fontsource/ibm-plex-mono/latin-ext-500.css";
+import "@fontsource-variable/fira-code";
+import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/source-code-pro";
 import "./style.css";
-import { gotoLine, openSearchPanel } from "@codemirror/search";
+import { closeSearchPanel, gotoLine, openSearchPanel, searchPanelOpen } from "@codemirror/search";
 import type { EditorState } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { api, defaultPreferences } from "./api";
@@ -12,11 +17,12 @@ import type { Icon } from "./icons";
 import { Preview } from "./preview";
 import { field, select, value } from "./controls";
 import { projectSearch } from "./project-search";
+import { projectLocationField, projectTemplateField, templateLibrary } from "./project-setup";
+import { fileFindOptions } from "./file-search";
 import { latexSymbols } from "../desktop/latex-symbols.mjs";
 import type { Heading, SourceLocation } from "../desktop/latex-symbols.mjs";
 import { displayShortcut, resolveShortcut } from "../desktop/shortcuts.mjs";
-import { templates, texText } from "../desktop/templates.mjs";
-import type { TemplateId } from "../desktop/templates.mjs";
+import { texText } from "../desktop/templates.mjs";
 
 const mac = api.platform === "darwin";
 const shortcut = mac ? "⌘↵" : "Ctrl+↵";
@@ -266,6 +272,7 @@ const editorFeatures = {
   command: dispatchCommand,
   syncToPdf: (editor: EditorView, position: number) => run(() => revealPdf(editor, position)),
   definition: (kind: "labels" | "citations", key: string) => run(() => revealDefinition(kind, key)),
+  findOptions: openFindOptions,
 };
 
 function keyHint(action: string) { return displayShortcut(resolveShortcut(action, preferences.shortcuts), mac); }
@@ -373,6 +380,7 @@ function setStatus(id: string, symbol: Icon | null, text: string, tone = "") {
 }
 
 function renderStatus() {
+  app.classList.toggle("no-project", !workspace.project);
   const syncing = !!syncingProject && syncingProject === workspace.project?.id;
   setStatus("save-status", saveError ? "circleAlert" : savePending ? "refresh" : "check",
     !workspace.project ? "" : saveError ? "Save failed" : savePending ? "Saving…" : "Saved locally",
@@ -910,7 +918,7 @@ async function flushForNavigation() {
   }
 }
 
-function editorPlaceholder(symbol: Icon, title: string, description: string, button?: HTMLButtonElement) {
+function editorPlaceholder(symbol: Icon, title: string, description: string, ...buttons: HTMLButtonElement[]) {
   const empty = el("editor-empty");
   const mark = document.createElement("span");
   mark.className = "empty-icon";
@@ -920,7 +928,12 @@ function editorPlaceholder(symbol: Icon, title: string, description: string, but
   const detail = document.createElement("p");
   detail.textContent = description;
   empty.replaceChildren(mark, text, detail);
-  if (button) empty.append(button);
+  if (buttons.length) {
+    const actions = document.createElement("div");
+    actions.className = "empty-actions";
+    actions.append(...buttons);
+    empty.append(actions);
+  }
   empty.hidden = false;
 }
 
@@ -949,6 +962,7 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
     let loaded: Source | undefined;
     if (project && file?.editable) loaded = await api.read(project.id, file.path);
     if (reload && file?.path === activeFile?.path && loaded?.version === source?.version && view) return;
+    if (view && searchPanelOpen(view.state)) closeSearchPanel(view);
     rememberEditor();
     view?.destroy();
     view = undefined;
@@ -979,8 +993,9 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
       editorPlaceholder("fileCode", "Start with a source file", "Add a .tex file to write and compile.",
         textButton("New file", newFile, "primary-button"));
     } else {
-      editorPlaceholder("folderOpen", "Open a project", "Choose a folder or create a LaTeX project.",
-        textButton("Open folder", () => run(openFolder), "primary-button"));
+      editorPlaceholder("folderOpen", "Start a LaTeX project", "Create a document or open a folder of source files.",
+        textButton("New project", () => run(newProject), "primary-button"),
+        textButton("Open folder", () => run(openFolder)));
     }
     persistTabs();
   } finally {
@@ -996,6 +1011,7 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
 }
 
 async function loadWorkspace(next: Workspace, first = false) {
+  if (view && searchPanelOpen(view.state)) closeSearchPanel(view);
   rememberEditor();
   view?.destroy();
   view = undefined;
@@ -1454,6 +1470,7 @@ function showMenu() {
   }
   item("plus", "New project…", newProject);
   item("folderOpen", "Open folder…", openFolder);
+  item("bookOpen", "Template library…", openTemplateLibrary);
   const project = workspace.project;
   if (project) {
     item("upload", "Import files…", () => importFiles());
@@ -1490,10 +1507,12 @@ function quickCommands(): QuickItem[] {
   }
   const commands = [
     action("New project", "new", "plus"), action("Open folder", "open", "folderOpen"),
+    action("Template library", "templates", "bookOpen"),
     action("Search project text", "project-search", "search"),
     action("Compile project", "build", "play"), action("Show build issues", "issues", "triangleAlert"),
     action(focusRestore ? "Exit focus mode" : "Enter focus mode", "focus-mode", "scan"),
     action("Go to line", "goto-line", "list"), action("Find in file", "find", "search"),
+    action("Find and replace", "find-options", "settings"),
     action("Insert LaTeX block", "insert-block", "plus"), action("Reveal source in PDF", "reveal-pdf", "crosshair"),
     action("Reopen closed tab", "reopen-tab", "files"), action("Import files", "import", "upload"),
     action("Source view", "source-view", "fileCode"), action("Split view", "split-view", "columns2"),
@@ -1659,7 +1678,8 @@ async function setPreferences(next: Preferences) {
   for (const [id, name, label] of [
     ["build", "build", "Compile"], ["quick-open", "quick-open", "Quick Open"],
     ["settings", "settings", "Settings"], ["settings-collapsed", "settings", "Settings"],
-    ["search-project", "project-search", "Search project"], ["reveal-pdf", "reveal-pdf", "Reveal source in PDF"],
+    ["find-button", "find", "Find in file"], ["search-project", "project-search", "Search project"],
+    ["reveal-pdf", "reveal-pdf", "Reveal source in PDF"],
   ]) el(id).title = label + " (" + keyHint(name) + ")";
   configureEditor(view, next);
   view?.requestMeasure();
@@ -1721,54 +1741,49 @@ function findInFile() {
   openSearchPanel(view);
 }
 
+function openFindOptions(target = view) {
+  if (!target || target !== view || dialog.open) return;
+  if (main.dataset.view === "preview") showView("split");
+  if (!searchPanelOpen(target.state)) openSearchPanel(target);
+  showDialog({
+    title: "Find and replace", symbol: "search", label: "Done", description: "",
+    fields: [fileFindOptions(target)], variant: "find-options", actionOnly: true, submit: async () => {},
+  });
+}
+
 function goToLine() {
   if (!view) return;
   if (main.dataset.view === "preview") showView("split");
   gotoLine(view);
 }
 
-function newProject() {
-  const chooser = document.createElement("fieldset");
-  chooser.className = "template-field";
-  const legend = document.createElement("legend");
-  legend.textContent = "Template";
-  const choices = document.createElement("div");
-  choices.className = "template-picker";
-  for (const template of templates) {
-    const option = field(template.label, "template", { type: "radio", value: template.id, checked: template.id === "article" });
-    option.className = "template-option";
-    const sample = document.createElement("span");
-    sample.className = "template-paper";
-    sample.setAttribute("aria-hidden", "true");
-    for (const title of template.sections.slice(0, 4)) {
-      const section = document.createElement("span");
-      section.textContent = title;
-      sample.append(section);
-    }
-    option.insertBefore(sample, option.firstChild);
-    choices.append(option);
-  }
-  chooser.append(legend, choices);
-  const metadata = document.createElement("div");
-  metadata.className = "editor-preferences";
-  metadata.append(
-    field("Author", "author", { maxLength: 160 }),
-    field("Course", "course", { maxLength: 160 }),
-  );
+async function newProject(template = "") {
+  if (dialog.open || quick.open) return;
+  const [location, templates] = await Promise.all([api.projectLocation(), api.listTemplates()]);
+  if (dialog.open || quick.open) return;
+  const name = field("Project name", "name", { placeholder: "Untitled project", required: true, maxLength: 80 });
   showDialog({
-    title: "New project", symbol: "folder", label: "Create project", description: "",
+    title: "New project", symbol: "folder", label: "Create project", description: "", variant: "project-setup",
     fields: [
-      chooser,
-      field("Project name", "name", { placeholder: "Untitled paper", required: true, maxLength: 80 }),
-      field("Document title", "title", { placeholder: "Uses the project name when blank", maxLength: 160 }),
-      metadata,
+      name,
+      projectLocationField(location, name.querySelector("input")!),
+      projectTemplateField(templates, template),
     ],
     submit: data => changeProject(() => api.newProject({
-      name: value(data, "name"), title: value(data, "title"), author: value(data, "author"),
-      course: value(data, "course"), template: value(data, "template") as TemplateId,
+      name: value(data, "name"), location: String(data.get("location")), template: value(data, "template"),
     })),
   });
-  form.querySelector<HTMLInputElement>('input[name="name"]')?.focus();
+}
+
+async function openTemplateLibrary() {
+  if (dialog.open || quick.open) return;
+  const templates = await api.listTemplates();
+  if (dialog.open || quick.open) return;
+  showDialog({
+    title: "Template library", symbol: "bookOpen", label: "Done", description: "",
+    variant: "project-setup", actionOnly: true,
+    fields: [templateLibrary(templates, id => { dialog.close(); run(() => newProject(id)); })], submit: async () => {},
+  });
 }
 
 function openInsert() {
@@ -1855,16 +1870,22 @@ function newFile(folder = "") {
   });
 }
 
-function connect() {
+async function connect() {
+  if (dialog.open || quick.open) return;
+  const location = await api.projectLocation();
+  if (dialog.open || quick.open) return;
+  const name = field("Project name", "name", { placeholder: "My project", required: true, maxLength: 80 });
   showDialog({
-    title: "Connect Overleaf", symbol: "cloud", label: "Connect project",
+    title: "Connect Overleaf", symbol: "cloud", label: "Connect project", variant: "project-setup",
     description: "Open an Overleaf project here. Quire saves a local copy and syncs edits back through Git.",
     fields: [
-      field("Project name", "name", { placeholder: "My paper", required: true, maxLength: 80 }),
+      name,
+      projectLocationField(location, name.querySelector("input")!),
       field("Project or Git URL", "url", { placeholder: "https://www.overleaf.com/project/…", required: true, spellcheck: false }),
       field("Git authentication token", "token", { type: "password", placeholder: "From Overleaf account settings", required: true, autocomplete: "off" }),
     ],
-    submit: data => changeProject(() => api.connect(value(data, "url"), value(data, "token"), value(data, "name"))),
+    submit: data => changeProject(() => api.connect(value(data, "url"), value(data, "token"),
+      value(data, "name"), String(data.get("location")))),
   });
 }
 
@@ -1924,7 +1945,7 @@ form.addEventListener("submit", event => {
     dialog.close();
     const secret = form.querySelector<HTMLInputElement>("input[type=password]");
     if (secret) secret.value = "";
-    view?.focus();
+    if (dialog.dataset.variant !== "find-options") view?.focus();
   }).catch(error => {
     if (error === saveCancelled) return;
     el("dialog-error").textContent = message(error);
@@ -1984,7 +2005,7 @@ document.addEventListener("keydown", event => {
   buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
   event.preventDefault();
 });
-el("cloud-button").addEventListener("click", () => workspace.project?.connection ? void sync(true) : connect());
+el("cloud-button").addEventListener("click", () => run(workspace.project?.connection ? () => sync(true) : connect));
 el("toggle-sidebar").addEventListener("click", () => showSidebar(main.classList.contains("sidebar-hidden")));
 el("build").addEventListener("click", () => void build());
 el("new-file").addEventListener("click", () => newFile());
@@ -2229,9 +2250,9 @@ api.onPrepareClose(() => {
   });
 });
 const commands: Record<string, () => void | Promise<unknown>> = {
-  new: newProject, "new-file": newFile, open: openFolder, import: importFiles, settings: openSettings,
+  new: newProject, templates: openTemplateLibrary, "new-file": newFile, open: openFolder, import: importFiles, settings: openSettings,
   shortcuts: openShortcuts, "quick-open": openQuickPalette, save: flush, build: build,
-  find: findInFile, "project-search": openProjectSearch, "goto-line": goToLine, "insert-block": openInsert,
+  find: findInFile, "find-options": openFindOptions, "project-search": openProjectSearch, "goto-line": goToLine, "insert-block": openInsert,
   "focus-mode": toggleFocusMode, "close-tab": closeTab, "reopen-tab": reopenTab,
   "next-tab": () => cycleTabs(1), "previous-tab": () => cycleTabs(-1),
   "source-view": () => showView("editor"), "split-view": () => showView("split"), "pdf-view": () => showView("preview"),

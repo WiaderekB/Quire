@@ -1,15 +1,16 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, shell } from "electron";
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { atomicWrite, createSource, listFiles, listWorkspace, projectPath, readSource, saveSource, withProjectWrite } from "./files.mjs";
 import { compileProject } from "./latex.mjs";
 import { pdfToSource, sourceToPdf } from "./synctex.mjs";
 import { indexProject, searchSources } from "./project-navigation.mjs";
-import { importProjectFiles, moveProjectEntry, projectEntry, relocatePath, validProjectName } from "./project-files.mjs";
+import { createProjectDirectory, importProjectFiles, moveProjectEntry, projectEntry, relocatePath, validProjectName } from "./project-files.mjs";
 import { resolveShortcut, validateShortcuts } from "./shortcuts.mjs";
-import { projectTemplate } from "./templates.mjs";
+import { importTemplates, listTemplates, projectTemplate, removeTemplate } from "./template-library.mjs";
+import { isEditorFont } from "./editor-fonts.mjs";
 import {
   cloneOverleaf, fetchOverleaf, integrateOverleaf, parseOverleafLink, pushOverleaf,
 } from "./overleaf.mjs";
@@ -24,7 +25,7 @@ const appearances = ["system", "light", "dark"];
 let window;
 let state;
 let statePath;
-let projectHome;
+let templateDirectory;
 let stateWrites = Promise.resolve();
 let approvedClose = false;
 let requestedClose = false;
@@ -33,6 +34,7 @@ const temporaryTokens = new Map();
 const projectWrites = new Map();
 const previews = new Map();
 const symbolIndexes = new Map();
+const projectLocations = new Set();
 
 app.setName("Quire");
 if (!app.isPackaged && process.env.QUIRE_DATA_DIR) app.setPath("userData", path.resolve(process.env.QUIRE_DATA_DIR));
@@ -90,7 +92,7 @@ function preferences() {
     autoCompile: autoCompile === true,
     compileDelay: [600, 1000, 1600].includes(compileDelay) ? compileDelay : 1000,
     vimMode: vimMode === true,
-    editorFont: editorFont === "system" ? "system" : "plex",
+    editorFont: isEditorFont(editorFont) ? editorFont : "plex",
     lineHeight: [1.4, 1.65, 1.85].includes(lineHeight) ? lineHeight : 1.65,
     autoCloseBrackets: autoCloseBrackets !== false,
     activeLine: activeLine !== false,
@@ -99,22 +101,40 @@ function preferences() {
 }
 
 function windowBackground() {
-  return nativeTheme.shouldUseDarkColors ? "#222222" : "#fafafa";
+  return nativeTheme.shouldUseDarkColors ? "#252d3a" : "#fbfcfe";
 }
 
 function validateName(value) {
   const name = typeof value === "string" ? value.trim() : "";
-  if (name.length < 1 || name.length > 80 || /[\u0000-\u001f]/.test(name)) {
-    throw new Error("Enter a project name between 1 and 80 characters.");
+  if (name.length > 80 || !validProjectName(name)) {
+    throw new Error("Enter a project folder name of up to 80 characters, without slashes or colons.");
   }
   return name;
 }
 
-function optionalMetadata(value) {
-  if (typeof value !== "string" || value.length > 160 || /[\u0000-\u001f]/.test(value)) {
-    throw new Error("Use a single line of up to 160 characters for document details.");
+async function rememberLocation(location) {
+  const root = await realpath(location);
+  if (!(await lstat(root)).isDirectory()) return null;
+  projectLocations.add(root);
+  return root;
+}
+
+async function defaultProjectLocation() {
+  for (const location of [state.projectLocation, app.getPath("documents"), app.getPath("home")]) {
+    if (typeof location !== "string" || !location) continue;
+    try {
+      const root = await rememberLocation(location);
+      if (root) return root;
+    } catch (error) {
+      if (!["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ESTALE"].includes(error.code)) throw error;
+    }
   }
-  return value.trim();
+  throw new Error("Choose a location for the new project.");
+}
+
+function projectLocation(location) {
+  if (!projectLocations.has(location)) throw new Error("Choose a location for the new project.");
+  return location;
 }
 
 function checkMainDocument(project, files) {
@@ -140,9 +160,10 @@ function describeWorkspace(project, { files, folders }, includePreview = true) {
   };
 }
 
-async function activate(project) {
+async function activate(project, location) {
   const entries = await listWorkspace(project.root);
   checkMainDocument(project, entries.files);
+  if (location) state.projectLocation = location;
   state.active = project.id;
   state.projects = [project, ...state.projects.filter(entry => entry.id !== project.id)];
   await saveState();
@@ -227,30 +248,23 @@ async function projectToken(project) {
 
 async function initialize() {
   const data = app.getPath("userData");
-  projectHome = path.join(data, "Projects");
-  await mkdir(projectHome, { recursive: true });
-  projectHome = await realpath(projectHome);
-  statePath = path.join(path.dirname(projectHome), "workspace.json");
+  await mkdir(data, { recursive: true });
+  statePath = path.join(data, "workspace.json");
+  templateDirectory = path.join(data, "Templates");
   try {
     state = JSON.parse(await readFile(statePath, "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
-    const root = path.join(projectHome, "field-notes");
-    await cp(example, root, {
-      recursive: true,
-      filter: source => path.basename(source) !== "preview.pdf",
-    });
-    state = {
-      active: "field-notes",
-      projects: [{ id: "field-notes", name: "Field Notes", root, main: "main.tex", engine: "pdflatex" }],
-    };
+    state = { active: null, projects: [] };
     await saveState();
   }
 }
 
 const actions = {
   async start() {
-    const project = getProject(state.active);
+    const project = state.projects.find(entry => entry.id === state.active);
+    const empty = () => ({ project: null, files: [], recent: recentProjects(), preferences: preferences() });
+    if (!project) return empty();
     try {
       const workspace = await activate(project);
       workspace.preferences = preferences();
@@ -264,7 +278,7 @@ const actions = {
       return workspace;
     } catch (error) {
       if (["ENOENT", "EACCES"].includes(error.code)) {
-        return { project: null, files: [], recent: recentProjects(), preferences: preferences() };
+        return empty();
       }
       throw error;
     }
@@ -274,7 +288,7 @@ const actions = {
       vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, shortcuts } = next ?? {};
     if (!appearances.includes(appearance) || !Number.isInteger(editorSize) || editorSize < 11 || editorSize > 22 ||
         ![2, 4, 8].includes(tabSize) || !["off", "absolute", "relative"].includes(lineNumberMode) ||
-        ![600, 1000, 1600].includes(compileDelay) || !["plex", "system"].includes(editorFont) ||
+        ![600, 1000, 1600].includes(compileDelay) || !isEditorFont(editorFont) ||
         ![1.4, 1.65, 1.85].includes(lineHeight) ||
         [lineWrapping, autoCompile, vimMode, autoCloseBrackets, activeLine].some(value => typeof value !== "boolean")) {
       throw new Error("Choose valid appearance and editor settings.");
@@ -313,43 +327,64 @@ const actions = {
   selectProject(id) {
     return activate(getProject(id));
   },
+  projectLocation: defaultProjectLocation,
+  async chooseProjectLocation(current) {
+    const result = await dialog.showOpenDialog(window, {
+      title: "Choose project location", buttonLabel: "Choose Location",
+      defaultPath: projectLocations.has(current) ? current : await defaultProjectLocation(),
+      properties: ["openDirectory", "createDirectory"],
+    });
+    return result.canceled ? null : rememberLocation(result.filePaths[0]);
+  },
+  listTemplates() {
+    return listTemplates(templateDirectory);
+  },
+  async importTemplates() {
+    const result = await dialog.showOpenDialog(window, {
+      title: "Add LaTeX classes", buttonLabel: "Add Classes", properties: ["openFile", "multiSelections"],
+      filters: [{ name: "LaTeX classes", extensions: ["cls"] }],
+    });
+    return result.canceled ? null : importTemplates(templateDirectory, result.filePaths);
+  },
+  dropTemplates(paths) {
+    return importTemplates(templateDirectory, paths);
+  },
+  removeTemplate(id) {
+    return removeTemplate(templateDirectory, id, async className => {
+      const choice = await dialog.showMessageBox(window, {
+        type: "warning", title: "Template library", message: `Remove ${className}.cls from the library?`,
+        detail: "Projects created with this class have their own copy.",
+        buttons: ["Remove", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
+      });
+      return choice.response === 0;
+    });
+  },
   async newProject(details) {
     const name = validateName(details?.name);
-    const contents = projectTemplate({
-      title: optionalMetadata(details.title) || name,
-      author: optionalMetadata(details.author),
-      course: optionalMetadata(details.course),
-      template: details.template,
+    const location = projectLocation(details?.location);
+    const contents = await projectTemplate(templateDirectory, details.template, name);
+    const root = await createProjectDirectory(location, name, async staging => {
+      for (const [file, text] of Object.entries(contents)) await writeFile(path.join(staging, file), text, { flag: "wx" });
     });
-    const id = randomUUID();
-    const root = path.join(projectHome, id);
-    await mkdir(root);
-    try {
-      await writeFile(path.join(root, "main.tex"), contents);
-      return await activate({ id, name, root, main: "main.tex", engine: "pdflatex" });
-    } catch (error) {
-      await rm(root, { force: true, recursive: true });
-      throw error;
-    }
+    return activate({ id: randomUUID(), name, root, main: "main.tex", engine: "pdflatex" }, location);
   },
-  async connect(link, token, value) {
+  async connect(link, token, value, parent) {
     const remote = parseOverleafLink(link);
     if (state.projects.some(project => project.connection?.url === remote.url)) {
       throw new Error("This project is already connected. Open it from Recent projects.");
     }
+    const name = validateName(value);
+    const location = projectLocation(parent);
     const id = randomUUID();
-    const staging = path.join(projectHome, `.clone-${id}`);
-    const root = path.join(projectHome, id);
-    const project = { id, name: validateName(value), root, main: null, engine: "pdflatex", connection: remote };
+    const project = { id, name, root: "", main: null, engine: "pdflatex", connection: remote };
     await setToken(project, token);
     try {
-      project.connection.branch = await cloneOverleaf(projectHome, staging, remote.url, await projectToken(project));
-      await rename(staging, root);
-      return await activate(project);
+      project.root = await createProjectDirectory(location, name, async staging => {
+        project.connection.branch = await cloneOverleaf(location, staging, remote.url, await projectToken(project));
+      });
+      return await activate(project, location);
     } catch (error) {
       temporaryTokens.delete(id);
-      await rm(staging, { force: true, recursive: true });
-      await rm(root, { force: true, recursive: true });
       throw error;
     }
   },
@@ -583,6 +618,7 @@ function configureMenu() {
     ] }] : []),
     { label: "File", submenu: [
       command("New Project…", "new"),
+      command("Template Library…", "templates"),
       command("Open Folder…", "open"),
       command("New File…", "new-file"),
       command("Import Files…", "import"),
@@ -591,6 +627,7 @@ function configureMenu() {
       command("Save PDF…", "export"),
       command("Build", "build"),
       command("Find in File…", "find"),
+      command("Find and Replace…", "find-options"),
       command("Search Project…", "project-search"),
       command("Quick Open…", "quick-open"),
       command("Go to Line…", "goto-line"),

@@ -18,17 +18,27 @@ import type { ViewUpdate } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { latexSymbols } from "../desktop/latex-symbols.mjs";
 import type { BuildIssue, Preferences, ProjectSymbols } from "./api";
+import { fileSearch } from "./file-search";
 
+const structureCommand = /^\\(?:documentclass|usepackage|RequirePackage|ProvidesClass|LoadClass(?:WithOptions)?|begin|end|part|chapter|section|subsection|subsubsection|paragraph|title|maketitle|tableofcontents|newcommand|renewcommand|NewDocumentCommand|input|include|bibliography|addbibresource)$/;
 const tex = StreamLanguage.define({
   ...stex,
   languageData: { commentTokens: { line: "%" }, closeBrackets: { brackets: ["(", "[", "{", "$"] } },
+  token(stream, state) {
+    const style = stex.token(stream, state);
+    if (style === "tag" && structureCommand.test(stream.current())) return "definitionKeyword";
+    if (style === "atom" && /^\d/.test(stream.current())) return "number";
+    return style;
+  },
 });
 
 const colors = HighlightStyle.define([
-  { tag: [tags.tagName, tags.keyword], class: "tex-command" },
-  { tag: [tags.atom, tags.number, tags.bool, tags.string], class: "tex-argument" },
+  { tag: tags.definitionKeyword, class: "tex-structure" },
+  { tag: tags.tagName, class: "tex-command" },
+  { tag: [tags.atom, tags.bool, tags.string], class: "tex-argument" },
   { tag: [tags.bracket, tags.punctuation], class: "tex-bracket" },
-  { tag: tags.special(tags.variableName), class: "tex-math" },
+  { tag: [tags.keyword, tags.special(tags.variableName)], class: "tex-math" },
+  { tag: tags.number, class: "tex-number" },
   { tag: tags.comment, class: "tex-comment" },
 ]);
 
@@ -99,6 +109,7 @@ type EditorFeatures = {
   command: (name: "save" | "close-tab" | "next-tab" | "previous-tab") => void;
   syncToPdf: (view: EditorView, position: number) => void;
   definition: (kind: "labels" | "citations", key: string) => void;
+  findOptions: (view: EditorView) => void;
 };
 const handlers = new WeakMap<EditorView, EditorFeatures>();
 export async function prepareEditor(preferences: Preferences) {
@@ -197,7 +208,8 @@ export function createEditor(
       doc: text,
       extensions: [
         history(), drawSelection(), highlightSpecialChars(), EditorState.allowMultipleSelections.of(true),
-        bracketMatching(), highlightSelectionMatches(), rectangularSelection({ eventFilter: event => event.altKey && event.shiftKey }),
+        bracketMatching(), highlightSelectionMatches(), fileSearch(features.findOptions),
+        rectangularSelection({ eventFilter: event => event.altKey && event.shiftKey }),
         EditorView.contentAttributes.of({ "aria-label": file, spellcheck: "false", autocapitalize: "off" }),
         EditorState.lineSeparator.of(text.includes("\r\n") ? "\r\n" : "\n"),
         editorOptions.of(editorExtensions(preferences)),

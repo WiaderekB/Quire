@@ -1,16 +1,22 @@
 # Quire user guide
 
+## Creating a project
+
+Choose **New Project**, enter a name, and choose a parent folder with **Save in**. Quire creates a folder with that name and opens `main.tex`. The chooser starts in Documents and remembers the folder used for the last project you created or connected.
+
+Start with a blank project or choose Article, Report, Book, or Letter. Use **Template Library** to browse the classes. Click **Add .cls files…** or drop `.cls` files into the library to import them in one step. **Use** opens the new project form with that template selected. A project created from a template gets its own copy of the `.cls` file beside `main.tex`. Install any additional LaTeX packages required by a class you import.
+
 ## Working in the editor
 
 **Compile** uses pdfLaTeX by default. Open the arrow next to it to choose the main document, XeLaTeX, or LuaLaTeX. If the source or compiler settings change, compile again before exporting from the PDF toolbar. Build outputs stay outside the source folder until you export them.
 
-Open **Settings** to search Appearance, Editor, Build, and Shortcuts. The editor supports two fonts, three line spacings, absolute or relative line numbers, soft wrapping, and configurable indentation. To change a shortcut, select the key combination next to its action in **Settings → Shortcuts** and press the replacement.
+Open **Settings** to search Appearance, Editor, Build, and Shortcuts. Choose IBM Plex Mono, JetBrains Mono, Fira Code, Source Code Pro, or your system monospace font under **Editor**. The editor also supports three line spacings, absolute or relative line numbers, soft wrapping, and configurable indentation. To change a shortcut, select the key combination next to its action in **Settings → Shortcuts** and press the replacement.
 
-Use **Quick Open** to switch projects, find recent files, or execute a command. Enter `>` for commands or `@` for the project outline. **Search Project** finds literal text across visible source files. Select a result to open the file and place the cursor on the match.
+Use **Quick Open** to switch projects, find recent files, or execute a command. Enter `>` for commands or `@` for the project outline. **Find in File** opens a compact bar. Press Enter or Shift+Enter to move through matches. From the bar, open **Find and Replace** for match case, whole words, regular expressions, and replacement. **Search Project** finds literal text across visible source files. Select a result to jump to its source.
 
 Drag tabs to reorder them. Use a tab’s context menu to pin it and **Reopen Closed Tab** to bring it back. Drop a folder from your file manager to open a project. Drop files to copy them in, or drag a project item onto a folder to move it. File moves can require updates to LaTeX references such as `\input`.
 
-Select a template preview when creating a project, then fill in the title, author, and course. Use the plus button above the source editor to insert a section, equation, or table. Use completion inside `\ref{}` or `\cite{}` to pick a key from the project. Hold Option or Alt and click a key to jump to its definition.
+Use the plus button above the source editor to insert a section, equation, or table. Use completion inside `\ref{}` or `\cite{}` to pick a key from the project. Hold Option or Alt and click a key to jump to its definition.
 
 Choose **Settings → Editor → Keymap → Vim** for modal editing and relative numbers if desired. `:w` saves, `:wq` saves and closes the tab, and `:bn` or `:bp` switches tabs. **Focus Mode** hides the sidebar and preview and restores the previous layout on exit.
 
@@ -50,7 +56,7 @@ If an external edit prevents saving, choose **Recover edits…** to save your dr
 ## Connect an Overleaf project
 
 1. In the Overleaf project, find **Integrations → Git** and confirm you have Git access. Create a Git authentication token in Overleaf Account Settings.
-2. In Quire, choose **Connect Overleaf**. Enter a project name, the HTTPS project or Git URL, and your token.
+2. In Quire, choose **Connect Overleaf**. Enter a project name, pick a location for the local project folder, and enter the HTTPS project or Git URL and your token.
 3. Edit as usual. **Saved locally** confirms the source is on disk. **Synced with Overleaf** confirms the cloud sync completed. Quire syncs automatically after edits settle and checks for incoming changes while the project is open. Use **Sync Overleaf** to sync immediately or turn automatic sync off in **Connection settings**.
 
 Git is required for Overleaf connections. Overleaf Cloud requires premium Git access. A self-hosted Overleaf Server Pro installation needs Git Bridge enabled. The connection uses the original project and supports both current and legacy default branch names. [Overleaf Git integration](https://docs.overleaf.com/integrations-and-add-ons/git-integration-and-github-synchronization/git-integration), [authentication tokens](https://docs.overleaf.com/integrations-and-add-ons/git-integration-and-github-synchronization/git-integration/git-integration-authentication-tokens), [Server Pro Git Bridge](https://docs.overleaf.com/on-premises/configuration/overleaf-toolkit/server-pro-only-configuration/git-integration).

@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { copyFile, lstat, realpath, rename } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import { isSyncPath } from "./files.mjs";
 
@@ -7,6 +7,34 @@ export function validProjectName(name) {
   return typeof name === "string" && name.trim() === name && name.length > 0 &&
     name.length <= 255 && !name.startsWith(".") && name.toLowerCase() !== "node_modules" &&
     !/[\\/:\u0000-\u001f]/.test(name) && isSyncPath(name);
+}
+
+export async function createProjectDirectory(location, name, populate) {
+  if (!validProjectName(name)) throw new Error("Enter a valid folder name for the project.");
+  const parent = await realpath(location);
+  if (!(await lstat(parent)).isDirectory()) throw new Error("Choose a folder to save the project in.");
+  const root = path.join(parent, name);
+  const collision = () => new Error(`“${name}” already exists in the selected location.`);
+  const existing = await lstat(root).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (existing) throw collision();
+
+  const staging = await mkdtemp(path.join(parent, ".quire-project-"));
+  try {
+    await populate(staging);
+    // Reserve the name before renaming so two creates can never replace each other.
+    await mkdir(root).catch(error => { throw error.code === "EEXIST" ? collision() : error; });
+    try {
+      await rename(staging, root);
+    } catch (error) {
+      await rmdir(root).catch(() => {});
+      throw error;
+    }
+    return root;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }
 
 export async function projectEntry(root, relative, directoryOnly = false) {
