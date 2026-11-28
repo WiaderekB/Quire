@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { buildDiagnostics } from "../desktop/diagnostics.mjs";
 import { listWorkspace } from "../desktop/files.mjs";
+import { latexIndentChanges } from "../desktop/latex-format.mjs";
 import { compileProject } from "../desktop/latex.mjs";
 import { createProjectDirectory, importProjectFiles, moveProjectEntry } from "../desktop/project-files.mjs";
 import { indexProject, searchSources } from "../desktop/project-navigation.mjs";
@@ -121,6 +122,35 @@ test("imported LaTeX classes are copied into projects and managed separately", a
   await assert.rejects(projectTemplate(library, imported.id, "Missing"), /no longer in the template library/);
   assert.equal(await readFile(source, "utf8"), contents);
   assert.equal(project["conference.cls"], contents);
+});
+
+test("LaTeX formatting adjusts only indentation in common blocks and preserves literal text", () => {
+  const lines = [
+    "\\newcommand{\\literal}{%", "  braces {nested} and \\begin{unused}", "}",
+    "  \\begin{document}", "\\begin{itemize}", "\t\\item   Keep  these spaces  ",
+    "     % \\end{itemize}", " \\verb*|% \\begin{literal}|", "   \\begin{minted}{text}",
+    "\t  } % Keep format", "   \\end{minted}", " \\begin{custom}", "  preserve   this", " \\end{custom}",
+    "   \\[", "    x  +  y", "   \\]", "    \\end{itemize}", "  \\end{document}", "",
+  ];
+  const source = lines.join("\r\n");
+  const expected = [...lines];
+  expected[3] = "\\begin{document}";
+  expected[5] = "  \\item   Keep  these spaces  ";
+  expected[14] = "  \\[";
+  expected[16] = "  \\]";
+  expected[17] = "\\end{itemize}";
+  expected[18] = "\\end{document}";
+  const formatted = latexIndentChanges(source, 2).reverse().reduce(
+    (current, { from, to, insert }) => current.slice(0, from) + insert + current.slice(to), source,
+  );
+  assert.equal(formatted, expected.join("\r\n"));
+  assert.deepEqual(latexIndentChanges(formatted, 2), []);
+});
+
+test("LaTeX formatting skips incomplete documents and explicit whitespace directives", () => {
+  for (const ending of ["", "\\end{enumerate}", "\\obeyspaces\n\\end{itemize}", "\\verb|unfinished\n\\end{itemize}"]) {
+    assert.deepEqual(latexIndentChanges(`\\begin{itemize}\n\\item Unformatted\n${ending}`, 4), []);
+  }
 });
 
 const available = ["latexmk", "pdflatex", "synctex"].every(tool => !spawnSync(tool, ["--version"], { env: texEnvironment() }).error);

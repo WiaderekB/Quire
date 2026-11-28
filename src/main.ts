@@ -11,7 +11,7 @@ import type { EditorState } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { api, defaultPreferences } from "./api";
 import type { BuildIssue, Engine, ImportedFiles, Preferences, ProjectFile, ProjectSymbols, Source, Workspace } from "./api";
-import { configureEditor, createEditor, prepareEditor, revealLine, setReadOnly, showDiagnostics } from "./editor";
+import { configureEditor, createEditor, formatLatex, prepareEditor, revealLine, setReadOnly, showDiagnostics } from "./editor";
 import { icon, iconButton } from "./icons";
 import type { Icon } from "./icons";
 import { Preview } from "./preview";
@@ -884,6 +884,20 @@ async function flush() {
   await save;
 }
 
+function formatDocument() {
+  formatLatex(view, activeFile?.path, preferences.tabSize);
+}
+
+function save() {
+  if (preferences.formatOnSave) formatDocument();
+  return flush();
+}
+
+function saveAndCloseTab() {
+  if (preferences.formatOnSave) formatDocument();
+  return closeTab();
+}
+
 async function flushForNavigation() {
   try {
     await flush();
@@ -1523,6 +1537,7 @@ function quickCommands(): QuickItem[] {
     { label: "Change split layout", symbol: "rows2", action: () => setSplitDirection(splitDirection === "side" ? "stack" : "side") } satisfies QuickItem,
   ];
   if (activeFile) {
+    if (/\.(?:tex|ltx|latex)$/i.test(activeFile.path)) commands.push(action("Format document", "format-document", "fileCode"));
     commands.push({ label: pinnedTabs.has(activeFile.path) ? "Unpin current tab" : "Pin current tab", symbol: "pin", action: () => togglePin() });
   }
   if (workspace.project?.connection) commands.push(action("Sync Overleaf", "sync", "refresh"));
@@ -2251,9 +2266,9 @@ api.onPrepareClose(() => {
 });
 const commands: Record<string, () => void | Promise<unknown>> = {
   new: newProject, templates: openTemplateLibrary, "new-file": newFile, open: openFolder, import: importFiles, settings: openSettings,
-  shortcuts: openShortcuts, "quick-open": openQuickPalette, save: flush, build: build,
+  shortcuts: openShortcuts, "quick-open": openQuickPalette, save, "format-document": formatDocument, build: build,
   find: findInFile, "find-options": openFindOptions, "project-search": openProjectSearch, "goto-line": goToLine, "insert-block": openInsert,
-  "focus-mode": toggleFocusMode, "close-tab": closeTab, "reopen-tab": reopenTab,
+  "focus-mode": toggleFocusMode, "close-tab": closeTab, "save-close-tab": saveAndCloseTab, "reopen-tab": reopenTab,
   "next-tab": () => cycleTabs(1), "previous-tab": () => cycleTabs(-1),
   "source-view": () => showView("editor"), "split-view": () => showView("split"), "pdf-view": () => showView("preview"),
   "toggle-sidebar": () => showSidebar(main.classList.contains("sidebar-hidden")),

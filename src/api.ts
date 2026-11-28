@@ -31,12 +31,13 @@ export type Preferences = {
   lineHeight: 1.4 | 1.65 | 1.85;
   autoCloseBrackets: boolean;
   activeLine: boolean;
+  formatOnSave: boolean;
   shortcuts: Record<string, string>;
 };
 export const defaultPreferences: Preferences = {
   appearance: "system", editorSize: 14, tabSize: 2, lineNumberMode: "absolute", lineWrapping: true,
   autoCompile: false, compileDelay: 1000, vimMode: false, editorFont: "plex", lineHeight: 1.65,
-  autoCloseBrackets: true, activeLine: true, shortcuts: {},
+  autoCloseBrackets: true, activeLine: true, formatOnSave: true, shortcuts: {},
 };
 export type BuildIssue = { path: string; line: number | null; severity: "error" | "warning"; message: string };
 export type BuildResult =

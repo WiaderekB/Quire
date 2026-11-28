@@ -113,6 +113,7 @@ export function settingsView(
     preferencesCheckbox("Wrap long lines", "lineWrapping", preferences.lineWrapping),
     preferencesCheckbox("Highlight active line", "activeLine", preferences.activeLine),
     preferencesCheckbox("Auto-close brackets", "autoCloseBrackets", preferences.autoCloseBrackets),
+    preferencesCheckbox("Format LaTeX on save", "formatOnSave", preferences.formatOnSave),
   ]);
   category("build", "Build", "play", [
     preferencesCheckbox("Compile automatically after edits", "autoCompile", preferences.autoCompile),
@@ -260,6 +261,7 @@ export function settingsView(
         lineHeight: Number(value(data, "spacing")) as Preferences["lineHeight"],
         autoCloseBrackets: data.has("autoCloseBrackets"),
         activeLine: data.has("activeLine"),
+        formatOnSave: data.has("formatOnSave"),
         shortcuts: bindings,
       };
     },

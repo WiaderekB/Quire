@@ -1,6 +1,6 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, snippetCompletion } from "@codemirror/autocomplete";
 import type { CompletionContext } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import {
   bracketMatching, foldGutter, foldKeymap, foldService, getIndentUnit, HighlightStyle,
   indentService, indentUnit, StreamLanguage, syntaxHighlighting,
@@ -16,6 +16,7 @@ import {
 } from "@codemirror/view";
 import type { ViewUpdate } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { latexIndentChanges } from "../desktop/latex-format.mjs";
 import { latexSymbols } from "../desktop/latex-symbols.mjs";
 import type { BuildIssue, Preferences, ProjectSymbols } from "./api";
 import { fileSearch } from "./file-search";
@@ -106,7 +107,7 @@ let vimLoading: Promise<void> | undefined;
 type EditorFeatures = {
   files: () => string[];
   symbols: () => ProjectSymbols;
-  command: (name: "save" | "close-tab" | "next-tab" | "previous-tab") => void;
+  command: (name: "save" | "save-close-tab" | "close-tab" | "next-tab" | "previous-tab") => void;
   syncToPdf: (view: EditorView, position: number) => void;
   definition: (kind: "labels" | "citations", key: string) => void;
   findOptions: (view: EditorView) => void;
@@ -116,7 +117,7 @@ export async function prepareEditor(preferences: Preferences) {
   if (!preferences.vimMode || vimBinding) return;
   vimLoading ??= import("@replit/codemirror-vim").then(({ vim, Vim }) => {
     for (const [name, prefix, action] of [
-      ["write", "w", "save"], ["quit", "q", "close-tab"], ["wq", "wq", "close-tab"],
+      ["write", "w", "save"], ["quit", "q", "close-tab"], ["wq", "wq", "save-close-tab"],
       ["bnext", "bn", "next-tab"], ["bprevious", "bp", "previous-tab"],
     ] as const) Vim.defineEx(name, prefix, cm => handlers.get(cm.cm6)?.command(action));
     vimBinding = Prec.high(vim({ status: true }));
@@ -195,6 +196,12 @@ export function configureEditor(view: EditorView | undefined, preferences: Prefe
 
 export function setReadOnly(view: EditorView | undefined, readonly: boolean) {
   view?.dispatch({ effects: editability.reconfigure(EditorState.readOnly.of(readonly)) });
+}
+
+export function formatLatex(view: EditorView | undefined, file: string | undefined, tabSize: Preferences["tabSize"]) {
+  if (!view || view.state.readOnly || !/\.(?:tex|ltx|latex)$/i.test(file ?? "")) return;
+  const changes = latexIndentChanges(view.state.doc.toString(), tabSize);
+  if (changes.length) view.dispatch({ changes, annotations: isolateHistory.of("full"), userEvent: "input.format" });
 }
 
 export function createEditor(

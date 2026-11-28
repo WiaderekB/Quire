@@ -79,7 +79,7 @@ function recentProjects() {
 function preferences() {
   const {
     appearance, editorSize, tabSize, lineNumbers, lineNumberMode, lineWrapping, autoCompile,
-    compileDelay, vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, shortcuts,
+    compileDelay, vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, formatOnSave, shortcuts,
   } = state.preferences ?? {};
   let custom = {};
   try { custom = validateShortcuts(shortcuts ?? {}, isMac); } catch { /* Restore the defaults for invalid stored shortcuts. */ }
@@ -96,6 +96,7 @@ function preferences() {
     lineHeight: [1.4, 1.65, 1.85].includes(lineHeight) ? lineHeight : 1.65,
     autoCloseBrackets: autoCloseBrackets !== false,
     activeLine: activeLine !== false,
+    formatOnSave: formatOnSave !== false,
     shortcuts: custom,
   };
 }
@@ -285,18 +286,18 @@ const actions = {
   },
   async savePreferences(next) {
     const { appearance, editorSize, tabSize, lineNumberMode, lineWrapping, autoCompile, compileDelay,
-      vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, shortcuts } = next ?? {};
+      vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, formatOnSave = true, shortcuts } = next ?? {};
     if (!appearances.includes(appearance) || !Number.isInteger(editorSize) || editorSize < 11 || editorSize > 22 ||
         ![2, 4, 8].includes(tabSize) || !["off", "absolute", "relative"].includes(lineNumberMode) ||
         ![600, 1000, 1600].includes(compileDelay) || !isEditorFont(editorFont) ||
         ![1.4, 1.65, 1.85].includes(lineHeight) ||
-        [lineWrapping, autoCompile, vimMode, autoCloseBrackets, activeLine].some(value => typeof value !== "boolean")) {
+        [lineWrapping, autoCompile, vimMode, autoCloseBrackets, activeLine, formatOnSave].some(value => typeof value !== "boolean")) {
       throw new Error("Choose valid appearance and editor settings.");
     }
     const previous = state.preferences;
     const custom = validateShortcuts(shortcuts, isMac);
     state.preferences = { appearance, editorSize, tabSize, lineNumberMode, lineWrapping, autoCompile, compileDelay,
-      vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, shortcuts: custom };
+      vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, formatOnSave, shortcuts: custom };
     try {
       await saveState();
     } catch (error) {
@@ -624,6 +625,7 @@ function configureMenu() {
       command("Import Files…", "import"),
       { type: "separator" },
       command("Save", "save"),
+      command("Format Document", "format-document"),
       command("Save PDF…", "export"),
       command("Build", "build"),
       command("Find in File…", "find"),

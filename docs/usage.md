@@ -12,6 +12,8 @@ Start with a blank project or choose Article, Report, Book, or Letter. Use **Tem
 
 Open **Settings** to search Appearance, Editor, Build, and Shortcuts. Choose IBM Plex Mono, JetBrains Mono, Fira Code, Source Code Pro, or your system monospace font under **Editor**. The editor also supports three line spacings, absolute or relative line numbers, soft wrapping, and configurable indentation. To change a shortcut, select the key combination next to its action in **Settings → Shortcuts** and press the replacement.
 
+**Format LaTeX on save** uses your indentation width when you press ⌘S or Ctrl+S. It changes leading whitespace in common LaTeX environments and preserves comments, line breaks, and literal blocks. Toggle it under **Settings → Editor**, or choose **Format Document** from Quick Open to run it by hand. Use Undo to reverse a formatting pass.
+
 Use **Quick Open** to switch projects, find recent files, or execute a command. Enter `>` for commands or `@` for the project outline. **Find in File** opens a compact bar. Press Enter or Shift+Enter to move through matches. From the bar, open **Find and Replace** for match case, whole words, regular expressions, and replacement. **Search Project** finds literal text across visible source files. Select a result to jump to its source.
 
 Drag tabs to reorder them. Use a tab’s context menu to pin it and **Reopen Closed Tab** to bring it back. Drop a folder from your file manager to open a project. Drop files to copy them in, or drag a project item onto a folder to move it. File moves can require updates to LaTeX references such as `\input`.
