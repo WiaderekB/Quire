@@ -11,6 +11,7 @@ import { createProjectDirectory, importProjectFiles, moveProjectEntry, projectEn
 import { resolveShortcut, validateShortcuts } from "./shortcuts.mjs";
 import { importTemplates, listTemplates, projectTemplate, removeTemplate } from "./template-library.mjs";
 import { isEditorFont } from "./editor-fonts.mjs";
+import { blankLineStyles, braceStyles, defaultFormatStyle, indentWidths } from "./latex-format.mjs";
 import {
   cloneOverleaf, fetchOverleaf, integrateOverleaf, parseOverleafLink, pushOverleaf,
 } from "./overleaf.mjs";
@@ -79,14 +80,15 @@ function recentProjects() {
 function preferences() {
   const {
     appearance, editorSize, tabSize, lineNumbers, lineNumberMode, lineWrapping, autoCompile,
-    compileDelay, vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, formatOnSave, shortcuts,
+    compileDelay, vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, formatOnSave, formatWhileTyping,
+    braceStyle, blankLines, shortcuts,
   } = state.preferences ?? {};
   let custom = {};
   try { custom = validateShortcuts(shortcuts ?? {}, isMac); } catch { /* Restore the defaults for invalid stored shortcuts. */ }
   return {
     appearance: appearances.includes(appearance) ? appearance : "system",
     editorSize: Number.isInteger(editorSize) && editorSize >= 11 && editorSize <= 22 ? editorSize : 14,
-    tabSize: [2, 4, 8].includes(tabSize) ? tabSize : 2,
+    tabSize: indentWidths.includes(tabSize) ? tabSize : 2,
     lineNumberMode: ["off", "absolute", "relative"].includes(lineNumberMode) ? lineNumberMode : lineNumbers === false ? "off" : "absolute",
     lineWrapping: lineWrapping !== false,
     autoCompile: autoCompile === true,
@@ -97,12 +99,15 @@ function preferences() {
     autoCloseBrackets: autoCloseBrackets !== false,
     activeLine: activeLine !== false,
     formatOnSave: formatOnSave !== false,
+    formatWhileTyping: typeof formatWhileTyping === "boolean" ? formatWhileTyping : formatOnSave !== false,
+    braceStyle: braceStyles.includes(braceStyle) ? braceStyle : defaultFormatStyle.braceStyle,
+    blankLines: blankLineStyles.includes(blankLines) ? blankLines : defaultFormatStyle.blankLines,
     shortcuts: custom,
   };
 }
 
 function windowBackground() {
-  return nativeTheme.shouldUseDarkColors ? "#252d3a" : "#fbfcfe";
+  return nativeTheme.shouldUseDarkColors ? "#1b2537" : "#eef4ff";
 }
 
 function validateName(value) {
@@ -286,18 +291,20 @@ const actions = {
   },
   async savePreferences(next) {
     const { appearance, editorSize, tabSize, lineNumberMode, lineWrapping, autoCompile, compileDelay,
-      vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, formatOnSave = true, shortcuts } = next ?? {};
+      vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, formatOnSave, formatWhileTyping,
+      braceStyle, blankLines, shortcuts } = next ?? {};
     if (!appearances.includes(appearance) || !Number.isInteger(editorSize) || editorSize < 11 || editorSize > 22 ||
-        ![2, 4, 8].includes(tabSize) || !["off", "absolute", "relative"].includes(lineNumberMode) ||
+        !indentWidths.includes(tabSize) || !["off", "absolute", "relative"].includes(lineNumberMode) ||
         ![600, 1000, 1600].includes(compileDelay) || !isEditorFont(editorFont) ||
-        ![1.4, 1.65, 1.85].includes(lineHeight) ||
-        [lineWrapping, autoCompile, vimMode, autoCloseBrackets, activeLine, formatOnSave].some(value => typeof value !== "boolean")) {
-      throw new Error("Choose valid appearance and editor settings.");
+        ![1.4, 1.65, 1.85].includes(lineHeight) || !braceStyles.includes(braceStyle) || !blankLineStyles.includes(blankLines) ||
+        [lineWrapping, autoCompile, vimMode, autoCloseBrackets, activeLine, formatOnSave, formatWhileTyping].some(value => typeof value !== "boolean")) {
+      throw new Error("Choose valid settings.");
     }
     const previous = state.preferences;
     const custom = validateShortcuts(shortcuts, isMac);
     state.preferences = { appearance, editorSize, tabSize, lineNumberMode, lineWrapping, autoCompile, compileDelay,
-      vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, formatOnSave, shortcuts: custom };
+      vimMode, editorFont, lineHeight, autoCloseBrackets, activeLine, formatOnSave, formatWhileTyping,
+      braceStyle, blankLines, shortcuts: custom };
     try {
       await saveState();
     } catch (error) {

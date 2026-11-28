@@ -214,6 +214,7 @@ export function templateLibrary(templates: Template[], useTemplate: (id: string)
   const render = () => {
     list.replaceChildren(...templates.map(template => {
       const row = document.createElement("li");
+      row.dataset.template = template.id;
       const mark = document.createElement("span");
       mark.className = "template-library-icon";
       mark.innerHTML = icon("fileCode");

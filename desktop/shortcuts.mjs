@@ -6,7 +6,7 @@ export const shortcutDefaults = {
   "reveal-pdf": "CmdOrCtrl+Alt+Enter", sync: "CmdOrCtrl+Shift+R", settings: "CmdOrCtrl+,",
   "close-tab": "CmdOrCtrl+W", "reopen-tab": "CmdOrCtrl+Shift+T",
   "source-view": "CmdOrCtrl+1", "split-view": "CmdOrCtrl+2", "pdf-view": "CmdOrCtrl+3",
-  "toggle-sidebar": "CmdOrCtrl+B", "focus-mode": "CmdOrCtrl+Shift+F",
+  "toggle-sidebar": "CmdOrCtrl+B", "focus-mode": "CmdOrCtrl+Shift+F", "format-document": "Alt+Shift+F",
   "previous-tab": "Ctrl+Shift+Tab", "next-tab": "Ctrl+Tab", "pdf-fit": "CmdOrCtrl+0",
   shortcuts: "CmdOrCtrl+/", issues: "CmdOrCtrl+Shift+M",
 };
@@ -19,7 +19,7 @@ export const shortcutGroups = [
     ["focus-mode", "Focus mode"], ["settings", "Settings"], ["shortcuts", "Keyboard shortcuts"],
   ]],
   ["Editor", [
-    ["save", "Save source"], ["find", "Find in file"], ["project-search", "Search project"], ["goto-line", "Go to line"],
+    ["save", "Save source"], ["format-document", "Format document"], ["find", "Find in file"], ["project-search", "Search project"], ["goto-line", "Go to line"],
     ["insert-block", "Insert LaTeX block"], ["reveal-pdf", "Reveal source in PDF"],
   ]],
   ["PDF and Overleaf", [
@@ -30,7 +30,7 @@ export const shortcutGroups = [
 
 export const customCommands = new Set([
   "quick-open", "reopen-tab", "project-search", "goto-line", "insert-block", "reveal-pdf",
-  "build", "issues", "focus-mode", "sync",
+  "build", "issues", "focus-mode", "sync", "format-document",
 ]);
 
 const modifiers = ["CmdOrCtrl", "Ctrl", "Alt", "Shift"];

@@ -29,6 +29,7 @@ import scan from "lucide/icons/scan.svg?raw";
 import search from "lucide/icons/search.svg?raw";
 import settings from "lucide/icons/settings-2.svg?raw";
 import gear from "lucide/icons/settings.svg?raw";
+import sparkles from "lucide/icons/sparkles.svg?raw";
 import terminal from "lucide/icons/terminal.svg?raw";
 import triangleAlert from "lucide/icons/triangle-alert.svg?raw";
 import upload from "lucide/icons/upload.svg?raw";
@@ -37,7 +38,7 @@ import x from "lucide/icons/x.svg?raw";
 const icons = {
   bookOpen, check, chevronDown, chevronLeft, chevronRight, chevronUp, circleAlert, cloud, cloudCheck, columns2, crosshair,
   download, externalLink, file, fileCode, fileText, files, folder, folderOpen, gear, list, minus,
-  panelLeft, pin, play, plus, refresh, rows2, scan, search, settings, terminal, triangleAlert, upload, x,
+  panelLeft, pin, play, plus, refresh, rows2, scan, search, settings, sparkles, terminal, triangleAlert, upload, x,
 };
 export type Icon = keyof typeof icons;
 export const icon = (name: Icon) => icons[name].replace("<svg", '<svg aria-hidden="true" focusable="false"');

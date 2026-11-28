@@ -4,6 +4,7 @@ import { field, select, value } from "./controls";
 import { icon } from "./icons";
 import type { Icon } from "./icons";
 import { customCommands, displayShortcut, resolveShortcut, shortcutGroups, validateShortcuts } from "../desktop/shortcuts.mjs";
+import { indentWidths, latexFormatChanges } from "../desktop/latex-format.mjs";
 
 const themes: Array<[Appearance, string]> = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
 const punctuation: Record<string, string> = {
@@ -87,6 +88,7 @@ export function settingsView(
     button.addEventListener("click", () => { current = id; filter.value = ""; updateFilter(); });
     const section = document.createElement("section");
     section.className = "settings-category";
+    section.dataset.section = id;
     const heading = document.createElement("h3");
     heading.textContent = label;
     section.append(heading, ...contents);
@@ -108,12 +110,54 @@ export function settingsView(
     font, fontPreview,
     select("Text size", "size", Array.from({ length: 12 }, (_, index) => [String(index + 11), `${index + 11} px`]), String(preferences.editorSize)),
     select("Line spacing", "spacing", [["1.4", "Compact"], ["1.65", "Standard"], ["1.85", "Relaxed"]], String(preferences.lineHeight)),
-    select("Indentation", "tab-size", [["2", "2 spaces"], ["4", "4 spaces"], ["8", "8 spaces"]], String(preferences.tabSize)),
     select("Line numbers", "line-numbers", [["absolute", "Absolute"], ["relative", "Relative"], ["off", "Off"]], preferences.lineNumberMode),
     preferencesCheckbox("Wrap long lines", "lineWrapping", preferences.lineWrapping),
     preferencesCheckbox("Highlight active line", "activeLine", preferences.activeLine),
     preferencesCheckbox("Auto-close brackets", "autoCloseBrackets", preferences.autoCloseBrackets),
-    preferencesCheckbox("Format LaTeX on save", "formatOnSave", preferences.formatOnSave),
+  ]);
+  const indentation = select("Indentation width", "tab-size", indentWidths.map(width => [String(width), `${width} spaces`]), String(preferences.tabSize));
+  const braces = select("Braces in definitions", "brace-style", [
+    ["attached", "Same line"], ["separate", "Next line"], ["preserve", "Keep placement"],
+  ], preferences.braceStyle);
+  const blanks = select("Blank lines in preamble", "blank-lines", [
+    ["compact", "At most one"], ["one", "One between declarations"], ["none", "None between declarations"], ["preserve", "Keep spacing"],
+  ], preferences.blankLines);
+  const formatterHint = document.createElement("p");
+  formatterHint.className = "settings-hint";
+  formatterHint.textContent = "Style changes reformat the open LaTeX file when you save. Undo restores the previous text.";
+  const formatPreview = document.createElement("figure");
+  formatPreview.className = "formatter-preview";
+  const previewLabel = document.createElement("figcaption");
+  previewLabel.textContent = "Live preview";
+  const sample = document.createElement("pre");
+  formatPreview.append(previewLabel, sample);
+  const unformatted = [
+    "\\documentclass{article}", "    \\title{A short note}", "", "", "\\newcommand{\\term}[1]", "  {%", "  \\textbf{#1}%", "    }", "",
+    "\\begin{document}", "\\begin{itemize}", "       \\item \\term{Example}", "  \\end{itemize}", "\\end{document}",
+  ].join("\n");
+  function formatStyle(data: FormData) {
+    return {
+      tabSize: Number(value(data, "tab-size")) as Preferences["tabSize"],
+      braceStyle: value(data, "brace-style") as Preferences["braceStyle"],
+      blankLines: value(data, "blank-lines") as Preferences["blankLines"],
+    };
+  }
+  function updateFormatPreview() {
+    const controls = new FormData();
+    for (const label of [indentation, braces, blanks]) {
+      const input = label.querySelector("select")!;
+      controls.set(input.name, input.value);
+    }
+    sample.textContent = latexFormatChanges(unformatted, formatStyle(controls)).reverse().reduce(
+      (source, { from, to, insert }) => source.slice(0, from) + insert + source.slice(to), unformatted,
+    );
+  }
+  for (const control of [indentation, braces, blanks]) control.addEventListener("change", updateFormatPreview);
+  updateFormatPreview();
+  category("formatter", "Formatter", "sparkles", [
+    preferencesCheckbox("Format after typing", "formatWhileTyping", preferences.formatWhileTyping),
+    preferencesCheckbox("Format on Save", "formatOnSave", preferences.formatOnSave),
+    indentation, braces, blanks, formatterHint, formatPreview,
   ]);
   category("build", "Build", "play", [
     preferencesCheckbox("Compile automatically after edits", "autoCompile", preferences.autoCompile),
@@ -251,7 +295,7 @@ export function settingsView(
       return {
         appearance: value(data, "appearance") as Appearance,
         editorSize: Number(value(data, "size")),
-        tabSize: Number(value(data, "tab-size")) as Preferences["tabSize"],
+        ...formatStyle(data),
         lineNumberMode: value(data, "line-numbers") as Preferences["lineNumberMode"],
         lineWrapping: data.has("lineWrapping"),
         autoCompile: data.has("autoCompile"),
@@ -262,6 +306,7 @@ export function settingsView(
         autoCloseBrackets: data.has("autoCloseBrackets"),
         activeLine: data.has("activeLine"),
         formatOnSave: data.has("formatOnSave"),
+        formatWhileTyping: data.has("formatWhileTyping"),
         shortcuts: bindings,
       };
     },

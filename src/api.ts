@@ -1,6 +1,8 @@
 import type { EditorFont } from "../desktop/editor-fonts.mjs";
 import type { Template } from "../desktop/templates.mjs";
 import type { Heading, SourceLocation, SymbolLocation } from "../desktop/latex-symbols.mjs";
+import { defaultFormatStyle } from "../desktop/latex-format.mjs";
+import type { FormatOptions } from "../desktop/latex-format.mjs";
 
 export type Engine = "pdflatex" | "xelatex" | "lualatex";
 export type Project = {
@@ -18,10 +20,9 @@ export type Workspace = {
 };
 export type Source = { text: string; version: string };
 export type Appearance = "system" | "light" | "dark";
-export type Preferences = {
+export type Preferences = FormatOptions & {
   appearance: Appearance;
   editorSize: number;
-  tabSize: 2 | 4 | 8;
   lineNumberMode: "off" | "absolute" | "relative";
   lineWrapping: boolean;
   autoCompile: boolean;
@@ -32,12 +33,13 @@ export type Preferences = {
   autoCloseBrackets: boolean;
   activeLine: boolean;
   formatOnSave: boolean;
+  formatWhileTyping: boolean;
   shortcuts: Record<string, string>;
 };
 export const defaultPreferences: Preferences = {
   appearance: "system", editorSize: 14, tabSize: 2, lineNumberMode: "absolute", lineWrapping: true,
   autoCompile: false, compileDelay: 1000, vimMode: false, editorFont: "plex", lineHeight: 1.65,
-  autoCloseBrackets: true, activeLine: true, formatOnSave: true, shortcuts: {},
+  autoCloseBrackets: true, activeLine: true, formatOnSave: true, formatWhileTyping: true, ...defaultFormatStyle, shortcuts: {},
 };
 export type BuildIssue = { path: string; line: number | null; severity: "error" | "warning"; message: string };
 export type BuildResult =

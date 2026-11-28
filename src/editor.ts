@@ -16,7 +16,8 @@ import {
 } from "@codemirror/view";
 import type { ViewUpdate } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { latexIndentChanges } from "../desktop/latex-format.mjs";
+import { latexFormatChanges } from "../desktop/latex-format.mjs";
+import type { FormatOptions } from "../desktop/latex-format.mjs";
 import { latexSymbols } from "../desktop/latex-symbols.mjs";
 import type { BuildIssue, Preferences, ProjectSymbols } from "./api";
 import { fileSearch } from "./file-search";
@@ -198,10 +199,16 @@ export function setReadOnly(view: EditorView | undefined, readonly: boolean) {
   view?.dispatch({ effects: editability.reconfigure(EditorState.readOnly.of(readonly)) });
 }
 
-export function formatLatex(view: EditorView | undefined, file: string | undefined, tabSize: Preferences["tabSize"]) {
-  if (!view || view.state.readOnly || !/\.(?:tex|ltx|latex)$/i.test(file ?? "")) return;
-  const changes = latexIndentChanges(view.state.doc.toString(), tabSize);
+export const canFormatLatex = (file: string | undefined) => /\.(?:tex|ltx|latex)$/i.test(file ?? "");
+
+export function formatLatex(view: EditorView | undefined, file: string | undefined, options: FormatOptions) {
+  if (!view || view.state.readOnly || view.composing || !canFormatLatex(file)) return 0;
+  const changes = latexFormatChanges(view.state.doc.toString(), options);
+  if (view.state.lineBreak === "\r\n") {
+    for (const change of changes) change.insert = change.insert.replaceAll("\n", "\r\n");
+  }
   if (changes.length) view.dispatch({ changes, annotations: isolateHistory.of("full"), userEvent: "input.format" });
+  return changes.length;
 }
 
 export function createEditor(

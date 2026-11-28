@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { buildDiagnostics } from "../desktop/diagnostics.mjs";
 import { listWorkspace } from "../desktop/files.mjs";
-import { latexIndentChanges } from "../desktop/latex-format.mjs";
+import { latexFormatChanges } from "../desktop/latex-format.mjs";
 import { compileProject } from "../desktop/latex.mjs";
 import { createProjectDirectory, importProjectFiles, moveProjectEntry } from "../desktop/project-files.mjs";
 import { indexProject, searchSources } from "../desktop/project-navigation.mjs";
@@ -124,7 +124,13 @@ test("imported LaTeX classes are copied into projects and managed separately", a
   assert.equal(project["conference.cls"], contents);
 });
 
-test("LaTeX formatting adjusts only indentation in common blocks and preserves literal text", () => {
+function formattedSource(source, options) {
+  return latexFormatChanges(source, options).reverse().reduce(
+    (current, { from, to, insert }) => current.slice(0, from) + insert + current.slice(to), source,
+  );
+}
+
+test("LaTeX formatting adjusts indentation in common blocks and preserves literal text", () => {
   const lines = [
     "\\newcommand{\\literal}{%", "  braces {nested} and \\begin{unused}", "}",
     "  \\begin{document}", "\\begin{itemize}", "\t\\item   Keep  these spaces  ",
@@ -140,20 +146,71 @@ test("LaTeX formatting adjusts only indentation in common blocks and preserves l
   expected[16] = "  \\]";
   expected[17] = "\\end{itemize}";
   expected[18] = "\\end{document}";
-  const formatted = latexIndentChanges(source, 2).reverse().reduce(
-    (current, { from, to, insert }) => current.slice(0, from) + insert + current.slice(to), source,
-  );
+  const formatted = formattedSource(source, { tabSize: 2 });
   assert.equal(formatted, expected.join("\r\n"));
-  assert.deepEqual(latexIndentChanges(formatted, 2), []);
+  assert.deepEqual(latexFormatChanges(formatted, { tabSize: 2 }), []);
 });
 
-test("LaTeX formatting skips incomplete documents and explicit whitespace directives", () => {
-  for (const ending of ["", "\\end{enumerate}", "\\obeyspaces\n\\end{itemize}", "\\verb|unfinished\n\\end{itemize}"]) {
-    assert.deepEqual(latexIndentChanges(`\\begin{itemize}\n\\item Unformatted\n${ending}`, 4), []);
+test("LaTeX formatting keeps verified preamble edits when an environment is incomplete", () => {
+  const base = "\\documentclass{custom-report}\n    \\title{An example}\n  \\setlength{\\parindent}{0pt}\n";
+  const expected = "\\documentclass{custom-report}\n\\title{An example}\n\\setlength{\\parindent}{0pt}\n";
+  for (const ending of ["", "\\end{enumerate}", "\\obeyspaces\n\\end{itemize}", "\\verb|unfinished\n\\end{itemize}", "\\iffalse\n\\end{itemize}"]) {
+    const block = `\\begin{itemize}\n\\item Unformatted\n${ending}`;
+    assert.equal(formattedSource(base + block, { tabSize: 4 }), expected + block);
   }
 });
 
+test("LaTeX formatter settings apply across existing lines, with reversible brace styles and CRLF", () => {
+  const initial = [
+    "\\documentclass{custom-report}", "    \\projectname{Example}", "", "", "", "    \\title{A short note}",
+    "    \\setlength{\\parskip}{4pt plus 1pt}", "\\newenvironment{diagram}[1]{%",
+    "  \\begin{tikzpicture}[x=1cm,", " y=1cm]", "   }{%", "  \\end{tikzpicture}", "    }",
+    "\\begin{document}", "First paragraph.", "", "", "A second paragraph.",
+    "   \\begin{itemize}", "\t\\item First", "   \\begin{enumerate}", "      \\item Nested",
+    "  \\end{enumerate}", " \\end{itemize}", "\\end{document}", "",
+  ].join("\r\n");
+  const separate = { tabSize: 4, braceStyle: "separate", blankLines: "one" };
+  const output = formattedSource(initial, separate);
+  assert.ok(output.includes("\\projectname{Example}\r\n\r\n\\title{A short note}\r\n\r\n\\setlength{\\parskip}{4pt plus 1pt}\r\n\r\n"));
+  assert.ok(output.includes("\\newenvironment{diagram}[1]%\r\n{%\r\n  \\begin{tikzpicture}[x=1cm,\r\n y=1cm]\r\n}{%\r\n  \\end{tikzpicture}\r\n}\r\n"));
+  assert.ok(output.includes("First paragraph.\r\n\r\n\r\nA second paragraph."));
+  assert.ok(output.includes("    \\begin{enumerate}\r\n        \\item Nested\r\n    \\end{enumerate}"));
+  assert.ok(!output.replaceAll("\r\n", "").includes("\n"));
+  assert.deepEqual(latexFormatChanges(output, separate), []);
+  const attached = { tabSize: 8, braceStyle: "attached", blankLines: "none" };
+  const expanded = formattedSource(output, attached);
+  assert.ok(expanded.includes("\\setlength{\\parskip}{4pt plus 1pt}\r\n\\newenvironment{diagram}[1]{%"));
+  assert.ok(expanded.includes("        \\begin{enumerate}\r\n                \\item Nested\r\n        \\end{enumerate}"));
+  assert.deepEqual(latexFormatChanges(expanded, attached), []);
+  const preserved = formattedSource(initial, { tabSize: 2, braceStyle: "preserve", blankLines: "preserve" });
+  assert.ok(preserved.includes("\\projectname{Example}\r\n\r\n\r\n\r\n\\title"));
+  assert.ok(preserved.includes(" y=1cm]\r\n   }{%"));
+});
+
 const available = ["latexmk", "pdflatex", "synctex"].every(tool => !spawnSync(tool, ["--version"], { env: texEnvironment() }).error);
+test("both brace styles preserve an actual LaTeX definition's tokens", { skip: !available }, async t => {
+  const parent = await sandbox(t);
+  const original = [
+    "\\documentclass{article}", "\\title{A note}", "\\newcommand{\\sample}[1]{%", "  #1 \\textbf{literal}%", "   }", "",
+    "\\begin{document}", "\\typeout{QUIRE-COMMAND=\\meaning\\sample}", "\\sample{A}", "", "  \\sample{B}", "\\end{document}", "",
+  ].join("\n");
+  const variants = [original];
+  variants.push(formattedSource(original, { tabSize: 4, braceStyle: "separate", blankLines: "one" }));
+  variants.push(formattedSource(variants[1], { tabSize: 8, braceStyle: "attached", blankLines: "none" }));
+  assert.ok(variants[1].includes("\\newcommand{\\sample}[1]%\n{%\n    #1"));
+  assert.ok(variants[2].includes("\\newcommand{\\sample}[1]{%\n        #1"));
+  const command = async (contents, index) => {
+    const root = await createProjectDirectory(parent, `format-${index}`, staging => writeFile(path.join(staging, "main.tex"), contents));
+    const result = await compileProject(root, "main.tex", "pdflatex");
+    assert.equal(result.ok, true, result.log);
+    const meaning = result.log.match(/^QUIRE-COMMAND=.+$/m)?.[0];
+    assert.ok(meaning, result.log);
+    return meaning;
+  };
+  const [expected, separate, attached] = await Promise.all(variants.map(command));
+  assert.equal(separate, expected);
+  assert.equal(attached, expected);
+});
 test("all starting projects compile offline with the base LaTeX classes", { skip: !available }, async t => {
   const parent = await sandbox(t);
   const templates = await listTemplates(path.join(parent, "unused"));
