@@ -134,8 +134,9 @@ button, .pane-bar, .sidebar, .statusbar { user-select: none; }
 svg { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 1.65; vertical-align: middle; }
 
 #app {
+  --status-height: 22px;
   display: grid;
-  grid-template-rows: 67px minmax(0, 1fr) 37px;
+  grid-template-rows: 67px minmax(0, 1fr) var(--status-height);
   background: radial-gradient(ellipse at 11% 0%, var(--chrome-glow), transparent 49%),
     linear-gradient(135deg, var(--chrome) 52%, var(--chrome-tail));
 }
@@ -662,26 +663,28 @@ svg { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 1.65; vertical-al
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
   padding: 0 17px 0 15px;
   color: var(--quiet);
   font-size: 11px;
+  line-height: 1.2;
 }
-.status-slot { display: flex; align-items: center; min-width: 0; gap: 12px; white-space: nowrap; }
+.status-slot { display: flex; align-items: center; min-width: 0; gap: 10px; white-space: nowrap; }
 .status-slot > * { display: inline-flex; align-items: center; gap: 5px; }
-.status-slot .icon-button { display: grid; width: 26px; height: 24px; }
-.status-slot .icon-button svg { width: 14px; height: 14px; }
+.status-slot button { height: 20px; }
+.status-slot button:focus-visible { outline-offset: -1px; }
+.status-slot .icon-button { display: grid; width: 24px; }
 .status-slot > span > span, .status-button > span { flex-shrink: 0; }
 .status-slot svg { width: 12px; height: 12px; }
 #sync-status { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; }
 #sync-status svg { margin-right: 5px; }
 .status-slot [data-tone=good] svg { color: var(--accent); }
-.status-slot [data-tone=format] { padding: 3px 6px; border-radius: 6px; color: var(--lilac); background: var(--lilac-wash); }
+.status-slot [data-tone=format] { padding: 2px 6px; border-radius: 6px; color: var(--lilac); background: var(--lilac-wash); }
 .status-slot [data-tone=error] { color: var(--danger); }
 .status-slot [data-tone=working] svg, .cloud-button.working svg { animation: spin 1.5s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .status-details { flex: 0 0 auto; }
-.status-button { height: 24px; font-size: inherit; border-radius: 4px; }
+.status-button { font-size: inherit; border-radius: 4px; }
 .status-button:not(:disabled):hover { text-decoration: underline; }
 .status-button:disabled { opacity: 1; }
 .cursor { font: 10px var(--mono); }
@@ -723,7 +726,7 @@ svg { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 1.65; vertical-al
 .toast {
   position: fixed;
   right: 17px;
-  bottom: 44px;
+  bottom: calc(var(--status-height) + 7px);
   z-index: 5;
   display: flex;
   align-items: center;
@@ -1001,7 +1004,7 @@ dialog h2 { margin: 0; font-size: 22px; font-weight: 680; letter-spacing: -.036e
 .document-panes[data-direction=stack]:has(.pane-divider.dragging) { cursor: row-resize; }
 .drop-hint {
   position: fixed;
-  bottom: 47px;
+  bottom: calc(var(--status-height) + 10px);
   left: 50%;
   z-index: 5;
   translate: -50%;
