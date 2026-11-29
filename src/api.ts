@@ -92,6 +92,7 @@ export interface QuireApi {
   syncToPdf(id: string, relative: string, line: number, column: number): Promise<PdfLocation | null>;
   syncToSource(id: string, page: number, x: number, y: number): Promise<SourceLocation | null>;
   exportPdf(id: string): Promise<boolean>;
+  setFocusMode(active: boolean): Promise<void>;
   close(confirm: boolean): Promise<void>;
   onCommand(callback: (name: string) => void): void;
   onPrepareClose(callback: () => void): void;

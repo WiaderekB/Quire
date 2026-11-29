@@ -1,4 +1,4 @@
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, snippetCompletion } from "@codemirror/autocomplete";
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, completionStatus, snippetCompletion } from "@codemirror/autocomplete";
 import type { CompletionContext } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import {
@@ -7,7 +7,7 @@ import {
 } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { lintGutter, lintKeymap, setDiagnostics } from "@codemirror/lint";
-import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { highlightSelectionMatches, searchKeymap, searchPanelOpen } from "@codemirror/search";
 import { Compartment, EditorSelection, EditorState, Prec } from "@codemirror/state";
 import type { Extension } from "@codemirror/state";
 import {
@@ -104,6 +104,7 @@ const editorOptions = new Compartment();
 const inputMode = new Compartment();
 let vimBinding: Extension | undefined;
 let vimLoading: Promise<void> | undefined;
+let vimAdapter: typeof import("@replit/codemirror-vim").getCM | undefined;
 
 type EditorFeatures = {
   files: () => string[];
@@ -116,17 +117,24 @@ type EditorFeatures = {
 const handlers = new WeakMap<EditorView, EditorFeatures>();
 export async function prepareEditor(preferences: Preferences) {
   if (!preferences.vimMode || vimBinding) return;
-  vimLoading ??= import("@replit/codemirror-vim").then(({ vim, Vim }) => {
+  vimLoading ??= import("@replit/codemirror-vim").then(({ vim, Vim, getCM }) => {
     for (const [name, prefix, action] of [
       ["write", "w", "save"], ["quit", "q", "close-tab"], ["wq", "wq", "save-close-tab"],
       ["bnext", "bn", "next-tab"], ["bprevious", "bp", "previous-tab"],
     ] as const) Vim.defineEx(name, prefix, cm => handlers.get(cm.cm6)?.command(action));
     vimBinding = Prec.high(vim({ status: true }));
+    vimAdapter = getCM;
   }).catch(error => {
     vimLoading = undefined;
     throw error;
   });
   await vimLoading;
+}
+
+export function editorHandlesEscape(view: EditorView) {
+  const state = vimAdapter?.(view)?.state;
+  return view.composing || completionStatus(view.state) === "active" || searchPanelOpen(view.state) ||
+    !!(state?.dialog || state?.vim?.insertMode || state?.vim?.visualMode);
 }
 
 class NumberMarker extends GutterMarker {

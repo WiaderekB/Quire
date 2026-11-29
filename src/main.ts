@@ -11,7 +11,7 @@ import type { EditorState } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { api, defaultPreferences } from "./api";
 import type { BuildIssue, Engine, ImportedFiles, Preferences, ProjectFile, ProjectSymbols, Source, Workspace } from "./api";
-import { canFormatLatex, configureEditor, createEditor, formatLatex, prepareEditor, revealLine, setReadOnly, showDiagnostics } from "./editor";
+import { canFormatLatex, configureEditor, createEditor, editorHandlesEscape, formatLatex, prepareEditor, revealLine, setReadOnly, showDiagnostics } from "./editor";
 import { icon, iconButton } from "./icons";
 import type { Icon } from "./icons";
 import { Preview } from "./preview";
@@ -45,16 +45,16 @@ app.innerHTML = `
         </button>
         <div id="project-popover" class="popover" hidden></div>
       </div>
+      <button id="quick-open" class="quick-trigger" title="Quick Open (${quickShortcut})" aria-label="Quick Open">${icon("search")}<span>Find a file or command</span><kbd id="quick-key">${quickShortcut}</kbd></button>
     </div>
-    <button id="quick-open" class="quick-trigger" title="Quick Open (${quickShortcut})" aria-label="Quick Open">${icon("search")}<span>Find a file or command</span><kbd id="quick-key">${quickShortcut}</kbd></button>
+    <div class="view-switch" role="group" aria-label="Workspace view">
+      <button data-view="editor" title="Source only" aria-label="Source only" aria-pressed="false">${icon("fileCode")}<span>Source</span></button>
+      <button data-view="split" title="Source and preview" aria-label="Source and preview" aria-pressed="true">${icon("columns2")}<span>Split</span></button>
+      <button data-view="preview" title="Preview only" aria-label="Preview only" aria-pressed="false">${icon("filePdf")}<span>PDF</span></button>
+    </div>
     <div class="top-actions">
       <button id="cloud-button" class="cloud-button" hidden>${icon("cloud")}<span>Sync</span></button>
-      <div class="view-switch" role="group" aria-label="Workspace view">
-        <button data-view="editor" title="Source only" aria-label="Source only" aria-pressed="false">${icon("fileCode")}<span>Source</span></button>
-        <button data-view="split" title="Source and preview" aria-label="Source and preview" aria-pressed="true">${icon("columns2")}<span>Split</span></button>
-        <button data-view="preview" title="Preview only" aria-label="Preview only" aria-pressed="false">${icon("filePdf")}<span>PDF</span></button>
-      </div>
-      <button id="focus-button" class="icon-button" title="Focus mode" aria-label="Focus mode" aria-pressed="false">${icon("scan")}</button>
+      <button id="focus-button" class="icon-button" title="Focus mode (Esc to exit)" aria-label="Focus mode" aria-pressed="false">${icon("scan")}</button>
       <button id="settings" class="icon-button" type="button" title="Settings (${settingsShortcut})" aria-label="Settings">${icon("gear")}</button>
       <div class="compile-group">
         <button id="build" class="compile-button" title="Compile (${shortcut})">${icon("play")}<span id="build-label">Compile</span></button>
@@ -263,7 +263,7 @@ let symbolsRevision = 0;
 let outlineTimer = 0;
 let settingsCleanup: (() => void) | undefined;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-let focusRestore: { mode: string; sidebar: boolean } | undefined;
+let focusMode = false;
 type QuickItem = { label: string; detail?: string; key?: string; symbol: Icon; group?: string; action: () => void | Promise<unknown> };
 let quickItems: QuickItem[] = [];
 let quickSelection = 0;
@@ -322,22 +322,22 @@ function run(action: () => void | Promise<unknown>) {
   }
 }
 
-function showView(mode: string, persist = true) {
-  if (persist && focusRestore) toggleFocusMode();
+function showView(mode: string) {
+  setFocusMode(false);
   closeTabsMenu();
   if (!["editor", "split", "preview"].includes(mode)) mode = "split";
   main.dataset.view = mode;
   divider.hidden = mode !== "split";
-  if (persist) localStorage.setItem("view", mode);
+  localStorage.setItem("view", mode);
   for (const button of viewButtons) button.setAttribute("aria-pressed", String(button.dataset.view === mode));
   if (mode !== "preview") view?.requestMeasure();
 }
 
-function showSidebar(show: boolean, persist = true) {
-  if (persist && focusRestore) toggleFocusMode();
+function showSidebar(show: boolean) {
+  setFocusMode(false);
   main.classList.toggle("sidebar-hidden", !show);
   renderSidebar();
-  if (persist) localStorage.setItem("sidebar", show ? "open" : "closed");
+  localStorage.setItem("sidebar", show ? "open" : "closed");
 }
 
 function renderSidebar() {
@@ -359,23 +359,25 @@ function showSidebarPanel(panel: Exclude<SidebarPanel, "search">) {
   if (panel === "files") el("files").querySelector(".selected")?.scrollIntoView({ block: "nearest" });
 }
 
-function toggleFocusMode() {
-  if (focusRestore) {
-    const previous = focusRestore;
-    focusRestore = undefined;
-    showView(previous.mode, false);
-    showSidebar(previous.sidebar, false);
-  } else {
-    focusRestore = { mode: main.dataset.view ?? "split", sidebar: !main.classList.contains("sidebar-hidden") };
-    showView("editor", false);
-    showSidebar(false, false);
+function setFocusMode(active: boolean) {
+  if (focusMode === active || (active && !view)) return;
+  if (active) {
+    closeMenu();
+    closeTabsMenu();
+    closeEntryMenu();
+    closePageJump();
+    if (view && searchPanelOpen(view.state)) closeSearchPanel(view);
   }
-  app.classList.toggle("focusing", !!focusRestore);
-  const button = el("focus-button");
-  button.setAttribute("aria-pressed", String(!!focusRestore));
-  button.title = `${focusRestore ? "Exit focus mode" : "Focus mode"} (${keyHint("focus-mode")})`;
-  if (main.dataset.view !== "preview") view?.focus();
+  focusMode = active;
+  app.classList.toggle("focusing", active);
+  el("focus-button").setAttribute("aria-pressed", String(active));
+  if (active || main.dataset.view !== "preview") view?.focus();
+  else el("preview-scroll").focus({ preventScroll: true });
+  view?.requestMeasure();
+  run(() => api.setFocusMode(active));
 }
+
+function toggleFocusMode() { setFocusMode(!focusMode); }
 
 function resizeSplit(value: number, persist = true) {
   split = Math.max(34, Math.min(66, Math.round(value)));
@@ -437,7 +439,7 @@ function renderStatus() {
   el<HTMLButtonElement>("find-button").disabled = !view;
   el<HTMLButtonElement>("format-button").disabled = !view || !canFormatLatex(activeFile?.path) || switching || switchingFile || applying;
   el("formatter-settings").hidden = !view || !canFormatLatex(activeFile?.path);
-  el<HTMLButtonElement>("focus-button").disabled = !workspace.project;
+  el<HTMLButtonElement>("focus-button").disabled = !view;
   el<HTMLButtonElement>("reveal-pdf").disabled = !view || !workspace.project?.main || building || applying;
   renderSidebar();
   el<HTMLButtonElement>("insert-block").disabled = !view || !/\.(tex|ltx)$/i.test(activeFile?.path ?? "") || applying;
@@ -1184,7 +1186,7 @@ function textButton(label: string, callback: () => void, kind = "secondary-butto
 async function openFile(file?: ProjectFile, { reload = false, focus = true } = {}) {
   if (switchingFile || recovering || (applying && !reload)) return;
   if (!reload && file && view && file.path === activeFile?.path) {
-    if (focus && main.dataset.view === "preview") showView("split");
+    if (focus && !focusMode && main.dataset.view === "preview") showView("split");
     if (focus) view.focus();
     return;
   }
@@ -1198,6 +1200,7 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
     let loaded: Source | undefined;
     if (project && file?.editable) loaded = await api.read(project.id, file.path);
     if (reload && file?.path === activeFile?.path && loaded?.version === source?.version && view) return;
+    if (!loaded) setFocusMode(false);
     if (view && searchPanelOpen(view.state)) closeSearchPanel(view);
     rememberEditor();
     view?.destroy();
@@ -1213,7 +1216,7 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
       if (!tabs.includes(file.path)) tabs.push(file.path);
       recentTabs = [file.path, ...recentTabs.filter(path => path !== file.path)].slice(0, 16);
       if (loaded) {
-        if (focus && main.dataset.view === "preview") showView("split");
+        if (focus && !focusMode && main.dataset.view === "preview") showView("split");
         const previous = storedEditors.get(tabKey(project.id, file.path));
         const restored = previous?.version === loaded.version ? previous : undefined;
         view = createEditor(editorHost, file.path, loaded.text, edited, preferences, editorFeatures, restored?.state);
@@ -1247,6 +1250,7 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
 }
 
 async function loadWorkspace(next: Workspace, first = false) {
+  setFocusMode(false);
   if (view && searchPanelOpen(view.state)) closeSearchPanel(view);
   rememberEditor();
   view?.destroy();
@@ -1360,6 +1364,7 @@ async function revealPdf(editor = view, position = editor?.state.selection.main.
   const project = workspace.project;
   const file = activeFile;
   if (!project || !file || !editor || position === undefined) return;
+  setFocusMode(false);
   const line = editor.state.doc.lineAt(position);
   if (main.dataset.view === "editor") showView("split");
   if (!syncAvailable || buildStale) await build(true);
@@ -1516,6 +1521,7 @@ async function refreshProject(incoming = false) {
     await applyFileChanges(fresh);
   } finally {
     refreshing = false;
+    renderStatus();
   }
 }
 
@@ -1613,7 +1619,7 @@ async function build(automatic = false) {
     el("log-text").textContent = result.log;
     buildIssues = result.issues;
     renderBuildIssues();
-    if (!automatic && main.dataset.view === "editor" && !focusRestore) showView("split");
+    if (!automatic && main.dataset.view === "editor" && !focusMode) showView("split");
     if (result.ok) {
       await showPdf(result.bytes, true);
       syncAvailable = result.syncAvailable;
@@ -1623,7 +1629,7 @@ async function build(automatic = false) {
     } else {
       buildError = true;
       buildMessage = "Build failed";
-      if (!automatic) {
+      if (!automatic && !focusMode) {
         showBuildPanel("issues");
       }
     }
@@ -1634,7 +1640,7 @@ async function build(automatic = false) {
     currentBuildLog = "";
     el("log-text").textContent = "";
     renderBuildIssues();
-    if (!automatic) showBuildPanel("issues");
+    if (!automatic && !focusMode) showBuildPanel("issues");
   } finally {
     building = false;
     renderStatus();
@@ -1673,6 +1679,7 @@ function renderBuildIssues() {
 }
 
 function showBuildPanel(panel: "issues" | "log") {
+  setFocusMode(false);
   if (main.dataset.view === "editor") showView("split");
   el("build-log").hidden = false;
   el("build-status").setAttribute("aria-expanded", "true");
@@ -1777,7 +1784,6 @@ function quickCommands(): QuickItem[] {
     { label: "Show project files", symbol: "folder", action: () => showSidebarPanel("files") },
     { label: "Show document outline", symbol: "list", action: () => showSidebarPanel("outline") },
     action("Toggle project sidebar", "toggle-sidebar", "panelLeft"),
-    action(focusRestore ? "Exit focus mode" : "Enter focus mode", "focus-mode", "scan"),
     action("Source view", "source-view", "fileCode"), action("Split view", "split-view", "columns2"),
     action("PDF view", "pdf-view", "filePdf"),
     { label: "Change split layout", symbol: "rows2", action: () => setSplitDirection(splitDirection === "side" ? "stack" : "side") },
@@ -1786,6 +1792,7 @@ function quickCommands(): QuickItem[] {
   if (currentBuildLog || buildIssues.length) commands.push(action("Show build issues", "issues", "triangleAlert"));
   if (closedTabs.length) commands.push(action("Reopen closed tab", "reopen-tab", "files"));
   if (view) {
+    commands.push(action("Enter focus mode", "focus-mode", "scan"));
     commands.push(action("Go to line", "goto-line", "list"), action("Find in file", "find", "search"), action("Find and replace", "find-options", "settings"));
     if (/\.(tex|ltx)$/i.test(activeFile?.path ?? "")) commands.push(action("Insert LaTeX block", "insert-block", "plus"));
     if (workspace.project.main) commands.push(action("Reveal source in PDF", "reveal-pdf", "crosshair"));
@@ -1924,6 +1931,7 @@ function showDialog(options: {
   variant?: string;
 }) {
   if (dialog.open) return;
+  setFocusMode(false);
   closeMenu();
   closeTabsMenu();
   dialog.dataset.variant = options.variant ?? "";
@@ -1953,8 +1961,8 @@ async function setPreferences(next: Preferences) {
     ["settings", "settings", "Settings"], ["toggle-sidebar", "toggle-sidebar", "Toggle sidebar"],
     ["find-button", "find", "Find in file"], ["search-project", "project-search", "Search project"],
     ["reveal-pdf", "reveal-pdf", "Reveal source in PDF"], ["format-button", "format-document", "Format LaTeX"],
-    ["focus-button", "focus-mode", "Focus mode"],
   ]) el(id).title = label + " (" + keyHint(name) + ")";
+  el("focus-button").title = `Focus mode · ${keyHint("focus-mode")} · Esc to exit`;
   configureEditor(view, next);
   view?.requestMeasure();
 }
@@ -2271,6 +2279,12 @@ document.addEventListener("click", event => {
   if (!(event.target as HTMLElement).closest(".page-nav")) closePageJump();
 });
 document.addEventListener("keydown", event => {
+  if (!focusMode || event.key !== "Escape" || event.isComposing || event.repeat || !view || editorHandlesEscape(view)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  setFocusMode(false);
+}, { capture: true });
+document.addEventListener("keydown", event => {
   const entryMenu = el("entry-menu");
   const open = [entryMenu, tabPopover, popover].find(menu => !menu.hidden);
   if (!open) return;
@@ -2555,8 +2569,13 @@ const commands: Record<string, () => void | Promise<unknown>> = {
   "pdf-fit": () => preview.fit(), "reveal-pdf": () => revealPdf(), issues: toggleBuildPanel,
   export: exportPdf, sync: () => sync(true),
 };
+const commandsInFocus = new Set([
+  "focus-mode", "save", "format-document", "build", "sync", "close-tab", "save-close-tab", "reopen-tab", "next-tab", "previous-tab",
+]);
 function dispatchCommand(command: string) {
+  if (command === "leave-focus-mode") return setFocusMode(false);
   if (dialog.open || quick.open || recovering || !Object.hasOwn(commands, command)) return;
+  if (focusMode && !commandsInFocus.has(command)) setFocusMode(false);
   run(commands[command]);
 }
 api.onCommand(dispatchCommand);

@@ -6,7 +6,7 @@ const actions = [
   "openOverleaf", "reveal", "refresh", "read", "save", "recoverSource", "createFile", "configureBuild",
   "fetch", "integrate", "push", "build", "exportPdf", "savePreferences", "copyMcpConfig", "close",
   "searchProject", "projectSymbols", "syncToPdf", "syncToSource", "captureShortcuts",
-  "moveEntry", "trashEntry", "importFiles", "createFolder",
+  "moveEntry", "trashEntry", "importFiles", "createFolder", "setFocusMode",
 ];
 async function invoke(action, ...args) {
   const result = await ipcRenderer.invoke(`quire:${action}`, ...args);

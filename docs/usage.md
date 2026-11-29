@@ -20,7 +20,9 @@ Drag tabs to reorder them. Use a tab’s context menu to pin it and **Reopen Clo
 
 Use the plus button above the source editor to insert a section, equation, or table. Use completion inside `\ref{}` or `\cite{}` to pick a key from the project. Hold Option or Alt and click a key to jump to its definition.
 
-Choose **Settings → Editor → Keymap → Vim** for modal editing and relative numbers if desired. `:w` saves, `:wq` saves and closes the tab, and `:bn` or `:bp` switches tabs. **Focus Mode** hides the sidebar and preview and restores the previous layout on exit.
+Choose **Settings → Editor → Keymap → Vim** for modal editing and relative numbers if desired. `:w` saves, `:wq` saves and closes the tab, and `:bn` or `:bp` switches tabs.
+
+**Focus Mode** opens a fullscreen source editor. Press **Esc** or use the Focus Mode shortcut again to return to the previous layout. In Vim, Esc first leaves Insert or Visual mode before it exits Focus Mode.
 
 ## Navigating the PDF
 

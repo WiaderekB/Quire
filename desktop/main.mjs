@@ -31,6 +31,8 @@ let stateWrites = Promise.resolve();
 let approvedClose = false;
 let requestedClose = false;
 let requestedQuit = false;
+let focusMode = false;
+let focusFullscreen = false;
 const temporaryTokens = new Map();
 const projectWrites = new Map();
 const previews = new Map();
@@ -267,6 +269,20 @@ async function initialize() {
 }
 
 const actions = {
+  setFocusMode(active) {
+    if (typeof active !== "boolean") throw new TypeError("Choose a valid focus mode.");
+    if (!window || focusMode === active) return;
+    focusMode = active;
+    const fullscreen = window.isFullScreen() || (isMac && window.isSimpleFullScreen());
+    // Leave a fullscreen session the user entered before Focus mode in place.
+    const changeFullscreen = active ? !fullscreen : focusFullscreen;
+    if (changeFullscreen) {
+      focusFullscreen = active;
+      if (isMac) window.setSimpleFullScreen(active);
+      else window.setFullScreen(active);
+    }
+    if (isMac) window.setWindowButtonVisibility(!active);
+  },
   async start() {
     const project = state.projects.find(entry => entry.id === state.active);
     const empty = () => ({ project: null, files: [], recent: recentProjects(), preferences: preferences() });
@@ -671,6 +687,7 @@ function configureMenu() {
 function createWindow() {
   approvedClose = false;
   requestedClose = false;
+  focusMode = focusFullscreen = false;
   window = new BrowserWindow({
     title: "Quire",
     width: 1440,
@@ -690,6 +707,12 @@ function createWindow() {
   if (!isMac) window.setAutoHideMenuBar(true);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", event => event.preventDefault());
+  window.on("leave-full-screen", () => {
+    if (!focusMode) return;
+    focusMode = focusFullscreen = false;
+    if (isMac) window.setWindowButtonVisibility(true);
+    window.webContents.send("quire:command", "leave-focus-mode");
+  });
   window.on("close", event => {
     if (approvedClose) return;
     event.preventDefault();

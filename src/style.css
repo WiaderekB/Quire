@@ -135,7 +135,7 @@ svg { width: 16px; height: 16px; flex: 0 0 auto; vertical-align: middle; }
   position: relative;
   z-index: 3;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   padding: 0 13px;
@@ -167,7 +167,7 @@ svg { width: 16px; height: 16px; flex: 0 0 auto; vertical-align: middle; }
 }
 .brand-mark svg { width: 19px; height: 19px; }
 .toolbar-divider { flex: 0 0 auto; width: 1px; height: 17px; background: var(--line); }
-.project-picker { position: relative; min-width: 0; }
+.project-picker { position: relative; min-width: 32px; max-width: min(12vw, 175px); }
 .project-button {
   display: flex;
   align-items: center;
@@ -198,10 +198,11 @@ svg { width: 16px; height: 16px; flex: 0 0 auto; vertical-align: middle; }
 .topbar .icon-button[aria-pressed=true] { color: var(--accent-ink); background: var(--active); }
 .quick-trigger {
   display: flex;
-  flex: 0 0 auto;
+  flex: 1 1 240px;
   align-items: center;
   gap: 8px;
-  width: clamp(191px, 23vw, 318px);
+  min-width: 32px;
+  max-width: 265px;
   height: 32px;
   padding: 0 8px;
   border: 1px solid var(--line);
@@ -213,7 +214,7 @@ svg { width: 16px; height: 16px; flex: 0 0 auto; vertical-align: middle; }
 .quick-trigger:hover { color: var(--ink); background: var(--subtle); border-color: var(--outline); }
 .quick-trigger span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quick-trigger svg { width: 14px; height: 14px; }
-.quick-trigger kbd { margin-left: auto; padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--subtle); font: 10px var(--mono); }
+.quick-trigger kbd { flex-shrink: 0; margin-left: auto; padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--subtle); font: 10px var(--mono); }
 .cloud-button {
   display: inline-flex;
   align-items: center;
@@ -295,7 +296,16 @@ svg { width: 16px; height: 16px; flex: 0 0 auto; vertical-align: middle; }
 }
 .workspace.sidebar-hidden, #app.no-project .workspace { grid-template-columns: minmax(0, 1fr); }
 .workspace.sidebar-hidden .sidebar, #app.no-project .sidebar { display: none; }
-#app.focusing .workspace { grid-template-columns: minmax(0, 1fr); padding-inline: max(8px, calc((100% - 1080px) / 2)); }
+#app.focusing { grid-template-rows: minmax(0, 1fr); background: var(--editor); }
+#app.focusing .workspace { grid-template-columns: minmax(0, 1fr); padding-inline: max(16px, calc((100% - 1080px) / 2)); }
+#app.focusing .document-panes { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+#app.focusing .source-pane { display: flex; border: 0; border-radius: 0; box-shadow: none; }
+#app.focusing :is(.topbar, .statusbar, .sidebar, .source-bar, .breadcrumbs, .pane-divider, .preview-pane, .cm-gutters, .drop-hint, .toast:not(.warning)) {
+  display: none;
+}
+#app.focusing .cm-content { padding-block: clamp(20px, 4vh, 50px) 15vh; }
+#app.focusing .cm-scroller { scrollbar-width: none; }
+#app.focusing .cm-panels-bottom:has(> .cm-vim-panel:only-child):not(:has(input)) { display: none; }
 .sidebar {
   display: flex;
   flex-direction: column;
@@ -855,15 +865,15 @@ dialog h2 { margin: 0; font-size: 22px; font-weight: 680; letter-spacing: -.036e
   .topbar { gap: 10px; }
   .top-leading, .top-actions { gap: 8px; }
   .view-switch button { padding-inline: 7px; }
+  .quick-trigger kbd { display: none; }
 }
 @media (max-width: 940px) {
   .topbar { padding-inline: 12px; }
   .mac .top-leading { padding-left: 80px; }
   .workspace { --sidebar-width: 157px; gap: 6px; }
-  .quick-trigger { width: 175px; }
-  .quick-trigger kbd, .cloud-button span, .brand + .toolbar-divider { display: none; }
-  .view-switch button { min-width: 32px; padding-inline: 5px; }
-  .view-switch button span { display: none; }
+  .quick-trigger { flex-basis: 145px; }
+  .cloud-button span, .brand > span:last-child, .top-leading > .toolbar-divider { display: none; }
+  .view-switch button { min-width: 54px; padding-inline: 5px; }
   .sidebar { padding-inline: 4px; }
   .tree-row, .outline-row { font-size: 12px; }
   .editor .cm-lineNumbers .cm-gutterElement { min-width: 30px; padding-inline: 5px; }

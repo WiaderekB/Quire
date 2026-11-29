@@ -9,11 +9,11 @@ Audyt objął otwieranie i tworzenie projektów, nawigację po plikach, wyszukiw
 | Karty i polecenia | Przy wielu kartach część nazw znikała poza paskiem. Quick Open pokazywał polecenia wymagające otwartego projektu już na ekranie startowym. | Lista otwartych kart pokazuje pełne ścieżki. Obsługuje strzałki, Home, End i Escape. Quick Open uwzględnia stan projektu i edytora. |
 | Wyszukiwanie | Po zmianie zapytania dało się jeszcze kliknąć wynik poprzedniego wyszukiwania. Zamknięcie wyszukiwania zawsze wracało do listy plików. | Wyniki aktualizują się dla nowego zapytania, a pasek pokazuje postęp albo brak trafień. Zamknięcie wraca do poprzedniego widoku bocznego. |
 | Kompilacja | Trudno było rozpoznać dokument główny i rozpocząć pracę w pustym folderze. | Plik używany do kompilacji ma etykietę **Main**. Można go zmienić z menu pliku. Pusty podgląd prowadzi do utworzenia pliku lub wyboru dokumentu głównego. Status nieaktualnego PDF uruchamia ponowną kompilację. |
-| Wąskie okno i tryb skupienia | Przy wąskim podglądzie strzałki stron znikały. | Paski narzędzi mogą przejść do dwóch wierszy. Ustawienia są dostępne z głównego paska narzędzi także w trybie skupienia. Pasek stanu ma 22 px. |
+| Wąskie okno i tryb skupienia | Przy wąskim podglądzie strzałki stron znikały. | Paski narzędzi mogą przejść do dwóch wierszy. Tryb skupienia pokazuje sam edytor na pełnym ekranie i przywraca poprzedni układ po naciśnięciu Esc. |
 
 ## Wygląd
 
-Grafitowe powierzchnie, zwarte nagłówki paneli i niebieski akcent nawiązują do załączonych referencji. Kolor pomaga rozpoznać typ pliku, zaznaczenie i wynik operacji. Ikony interfejsu oraz znak aplikacji korzystają z Phosphor Icons. Kodowanie kolorystyczne typów plików uzupełnia ich nazwy i rozszerzenia. [Phosphor Icons](https://phosphoricons.com/)
+Grafitowe powierzchnie, zwarte nagłówki paneli i niebieski akcent nawiązują do załączonych referencji. Kolor pomaga rozpoznać typ pliku, zaznaczenie i wynik operacji. Ikony interfejsu oraz znak aplikacji korzystają z Heroicons. Kodowanie kolorystyczne typów plików uzupełnia ich nazwy i rozszerzenia. [Heroicons](https://heroicons.com/)
 
 Oddzielenie widoków bocznych i skróty drzewa plików czerpią z nawigacji edytorów kodu. [Interfejs VS Code](https://code.visualstudio.com/docs/editing/getting-started/userinterface) · [Panel projektu Zed](https://zed.dev/docs/project-panel)
 
