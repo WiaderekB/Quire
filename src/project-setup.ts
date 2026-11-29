@@ -217,7 +217,7 @@ export function templateLibrary(templates: Template[], useTemplate: (id: string)
       row.dataset.template = template.id;
       const mark = document.createElement("span");
       mark.className = "template-library-icon";
-      mark.innerHTML = icon("fileCode");
+      mark.innerHTML = icon("structure");
       const content = document.createElement("div");
       const name = document.createElement("strong");
       name.textContent = template.label;

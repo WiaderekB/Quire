@@ -107,7 +107,7 @@ function preferences() {
 }
 
 function windowBackground() {
-  return nativeTheme.shouldUseDarkColors ? "#1b2537" : "#eef4ff";
+  return nativeTheme.shouldUseDarkColors ? "#111111" : "#eff1f3";
 }
 
 function validateName(value) {

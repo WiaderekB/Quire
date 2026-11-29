@@ -33,11 +33,11 @@ app.classList.toggle("mac", mac);
 app.innerHTML = `
   <header class="topbar">
     <div class="top-leading">
-      <button class="icon-button sidebar-toggle" id="toggle-sidebar" title="Toggle sidebar" aria-label="Toggle sidebar" aria-pressed="true">${icon("panelLeft")}</button>
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">${icon("files")}</span>
+        <span class="brand-mark" aria-hidden="true">${icon("stack")}</span>
         <span>Quire</span>
       </div>
+      <button id="toggle-sidebar" class="icon-button" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-controls="sidebar" aria-pressed="true">${icon("panelLeft")}</button>
       <span class="toolbar-divider"></span>
       <div class="project-picker">
         <button id="project-menu" class="project-button" aria-expanded="false" aria-controls="project-popover">
@@ -45,41 +45,43 @@ app.innerHTML = `
         </button>
         <div id="project-popover" class="popover" hidden></div>
       </div>
-      <button id="quick-open" class="quick-trigger" title="Quick open (${quickShortcut})" aria-label="Quick open">${icon("search")}<span>Quick Open</span><kbd id="quick-key">${quickShortcut}</kbd></button>
     </div>
-    <div class="view-switch" role="group" aria-label="Workspace view">
-      <button data-view="editor" title="Source only" aria-label="Source only" aria-pressed="false">${icon("fileCode")}<span>Source</span></button>
-      <button data-view="split" title="Source and preview" aria-label="Source and preview" aria-pressed="true">${icon("columns2")}<span>Split</span></button>
-      <button data-view="preview" title="Preview only" aria-label="Preview only" aria-pressed="false">${icon("fileText")}<span>PDF</span></button>
-    </div>
+    <button id="quick-open" class="quick-trigger" title="Quick Open (${quickShortcut})" aria-label="Quick Open">${icon("search")}<span>Find a file or command</span><kbd id="quick-key">${quickShortcut}</kbd></button>
     <div class="top-actions">
+      <button id="cloud-button" class="cloud-button" hidden>${icon("cloud")}<span>Sync</span></button>
+      <div class="view-switch" role="group" aria-label="Workspace view">
+        <button data-view="editor" title="Source only" aria-label="Source only" aria-pressed="false">${icon("fileCode")}<span>Source</span></button>
+        <button data-view="split" title="Source and preview" aria-label="Source and preview" aria-pressed="true">${icon("columns2")}<span>Split</span></button>
+        <button data-view="preview" title="Preview only" aria-label="Preview only" aria-pressed="false">${icon("filePdf")}<span>PDF</span></button>
+      </div>
       <button id="focus-button" class="icon-button" title="Focus mode" aria-label="Focus mode" aria-pressed="false">${icon("scan")}</button>
-      <button id="cloud-button" class="cloud-button">${icon("cloud")}<span>Connect Overleaf</span></button>
+      <button id="settings" class="icon-button" type="button" title="Settings (${settingsShortcut})" aria-label="Settings">${icon("gear")}</button>
       <div class="compile-group">
-        <button id="build" class="compile-button" title="Compile (${shortcut})">${icon("play")}<span>Compile</span></button>
+        <button id="build" class="compile-button" title="Compile (${shortcut})">${icon("play")}<span id="build-label">Compile</span></button>
         <button id="build-settings" class="compile-options" title="Compiler settings" aria-label="Compiler settings">${icon("chevronDown")}</button>
       </div>
     </div>
   </header>
   <main class="workspace" data-view="split">
-    <aside class="sidebar" aria-label="Project navigation">
-      <section id="files-section" class="files-section">
-        <div class="sidebar-heading"><h2>Files</h2>
-          <div class="sidebar-actions">
-            <button id="search-project" class="icon-button" title="Search project" aria-label="Search project">${icon("search")}</button>
-            <button id="new-file" class="icon-button" title="New file" aria-label="New file">${icon("plus")}</button>
-          </div>
+    <aside id="sidebar" class="sidebar" aria-label="Project navigation">
+      <div class="sidebar-header">
+        <div class="sidebar-views" role="group" aria-label="Sidebar view">
+          <button id="show-files" data-panel="files" type="button" title="Project files" aria-controls="files-section" aria-pressed="true">Files</button>
+          <button id="show-outline" data-panel="outline" type="button" title="Document outline" aria-controls="outline-section" aria-pressed="false">Outline</button>
+          <button id="search-project" data-panel="search" type="button" title="Search project" aria-controls="project-search-panel" aria-pressed="false">Search</button>
         </div>
+        <div id="file-actions" class="sidebar-actions">
+          <button id="new-folder" class="icon-button" title="New folder" aria-label="New folder">${icon("folderPlus")}</button>
+          <button id="new-file" class="icon-button" title="New file" aria-label="New file">${icon("plus")}</button>
+        </div>
+      </div>
+      <section id="files-section" class="files-section" aria-label="Project files">
         <div id="files" class="file-list"></div>
       </section>
       <section class="outline-section" id="outline-section" hidden>
-        <div class="sidebar-heading"><h2>Outline</h2></div>
         <nav id="outline" aria-label="Document outline"></nav>
       </section>
       <section id="project-search-panel" class="project-search" aria-label="Search in project" hidden>
-        <div class="sidebar-heading"><h2>Search</h2>
-          <button id="close-project-search" class="icon-button" title="Close project search" aria-label="Close project search">${icon("x")}</button>
-        </div>
         <form class="search-form">
           <input type="search" aria-label="Search project text" placeholder="Search project…" autocomplete="off" spellcheck="false" maxlength="160">
           <button class="filter-button" type="button" data-filter="case" aria-pressed="false" title="Match case" aria-label="Match case">Aa</button>
@@ -88,19 +90,16 @@ app.innerHTML = `
         <div class="search-summary" role="status"></div>
         <div class="search-results"></div>
       </section>
-      <div class="sidebar-footer">
-        <button id="templates" class="settings-button">${icon("bookOpen")}<span>Template library</span></button>
-        <button id="settings" class="settings-button" title="Settings (${settingsShortcut})">${icon("gear")}<span>Settings</span></button>
-      </div>
     </aside>
     <div class="document-panes">
     <section class="source-pane" aria-label="Source editor">
       <div class="pane-bar source-bar">
         <div id="file-tabs" class="file-tabs" role="tablist" aria-label="Open project files"></div>
+        <button id="open-tabs" class="icon-button" title="Show open tabs" aria-label="Show open tabs" aria-expanded="false" aria-controls="tabs-popover" hidden>${icon("chevronDown")}</button>
         <div class="source-actions">
-          <button id="insert-block" class="icon-button" title="Insert LaTeX block" aria-label="Insert LaTeX block">${icon("plus")}</button>
+          <button id="insert-block" class="icon-button" title="Insert LaTeX block" aria-label="Insert LaTeX block">${icon("plus")}<span>Insert</span></button>
           <button id="find-button" class="icon-button" title="Find in file" aria-label="Find in file">${icon("search")}</button>
-          <button id="format-button" class="icon-button" title="Format LaTeX" aria-label="Format LaTeX">${icon("sparkles")}<span>Format</span></button>
+          <button id="format-button" class="icon-button" title="Format LaTeX" aria-label="Format LaTeX">${icon("format")}<span>Format</span></button>
           <button id="reveal-pdf" class="icon-button" title="Reveal source in PDF" aria-label="Reveal source in PDF">${icon("crosshair")}</button>
         </div>
       </div>
@@ -133,9 +132,10 @@ app.innerHTML = `
       <div id="preview-scroll" class="preview-scroll" tabindex="0" aria-label="PDF document">
         <div id="paper-stack" class="paper-stack"></div>
         <div id="preview-empty" class="empty-state">
-          <span class="empty-icon">${icon("fileText")}</span>
-          <strong>No PDF yet</strong>
-          <button id="compile-empty" class="secondary-button">${icon("play")} Compile project</button>
+          <span class="empty-icon">${icon("filePdf")}</span>
+          <strong id="preview-empty-title">No PDF yet</strong>
+          <p id="preview-empty-hint" hidden></p>
+          <button id="compile-empty" class="secondary-button"></button>
         </div>
       </div>
       <section id="build-log" class="build-log" hidden>
@@ -154,7 +154,6 @@ app.innerHTML = `
   </main>
   <footer class="statusbar">
     <div class="status-slot">
-      <button id="settings-collapsed" class="icon-button" title="Settings (${settingsShortcut})" aria-label="Settings" hidden>${icon("gear")}</button>
       <span id="save-status" role="status"></span>
       <span id="format-status" role="status" hidden></span>
       <button class="status-button" id="recover-save" type="button" hidden>Recover edits…</button>
@@ -163,9 +162,10 @@ app.innerHTML = `
     <div class="status-slot status-details">
       <span id="cursor" class="cursor"></span>
       <button id="formatter-settings" class="status-button" title="Formatter settings" hidden></button>
-      <button id="build-status" class="status-button" title="Show build log"></button>
+      <button id="build-status" class="status-button" title="Show build output" aria-controls="build-log" aria-expanded="false"></button>
     </div>
   </footer>
+  <div id="tabs-popover" class="popover tabs-popover" aria-label="Open tabs" hidden></div>
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="entry-menu" class="popover entry-menu" role="menu" hidden></div>
   <div id="drop-hint" class="drop-hint" hidden>${icon("upload")}<span></span></div>
@@ -208,8 +208,13 @@ const quickResults = el("quick-results");
 const popover = el("project-popover");
 const collapse = new Set<string>();
 const tabBar = el("file-tabs");
+const tabPopover = el("tabs-popover");
 const storedEditors = new Map<string, { version: string; state: EditorState; scrollTop: number }>();
 const viewButtons = [...app.querySelectorAll<HTMLButtonElement>(".view-switch button")];
+const sidebarButtons = [...app.querySelectorAll<HTMLButtonElement>(".sidebar-views button")];
+type SidebarPanel = "files" | "outline" | "search";
+let sidebarPanel: SidebarPanel = "files";
+let previousSidebarPanel: Exclude<SidebarPanel, "search"> = "files";
 let workspace: Workspace = { project: null, files: [], recent: [] };
 let view: EditorView | undefined;
 let source: Source | undefined;
@@ -319,6 +324,7 @@ function run(action: () => void | Promise<unknown>) {
 
 function showView(mode: string, persist = true) {
   if (persist && focusRestore) toggleFocusMode();
+  closeTabsMenu();
   if (!["editor", "split", "preview"].includes(mode)) mode = "split";
   main.dataset.view = mode;
   divider.hidden = mode !== "split";
@@ -330,9 +336,27 @@ function showView(mode: string, persist = true) {
 function showSidebar(show: boolean, persist = true) {
   if (persist && focusRestore) toggleFocusMode();
   main.classList.toggle("sidebar-hidden", !show);
-  el("settings-collapsed").hidden = show;
-  el("toggle-sidebar").setAttribute("aria-pressed", String(show));
+  renderSidebar();
   if (persist) localStorage.setItem("sidebar", show ? "open" : "closed");
+}
+
+function renderSidebar() {
+  const open = !!workspace.project && !main.classList.contains("sidebar-hidden");
+  el("toggle-sidebar").setAttribute("aria-pressed", String(open));
+  el("file-actions").hidden = sidebarPanel !== "files";
+  el("files-section").hidden = sidebarPanel !== "files";
+  el("outline-section").hidden = sidebarPanel !== "outline";
+  for (const button of sidebarButtons) {
+    button.disabled = !workspace.project;
+    button.setAttribute("aria-pressed", String(open && button.dataset.panel === sidebarPanel));
+  }
+}
+
+function showSidebarPanel(panel: Exclude<SidebarPanel, "search">) {
+  searchProjectPanel.close();
+  sidebarPanel = previousSidebarPanel = panel;
+  showSidebar(true);
+  if (panel === "files") el("files").querySelector(".selected")?.scrollIntoView({ block: "nearest" });
 }
 
 function toggleFocusMode() {
@@ -347,7 +371,9 @@ function toggleFocusMode() {
     showSidebar(false, false);
   }
   app.classList.toggle("focusing", !!focusRestore);
-  el("focus-button").setAttribute("aria-pressed", String(!!focusRestore));
+  const button = el("focus-button");
+  button.setAttribute("aria-pressed", String(!!focusRestore));
+  button.title = `${focusRestore ? "Exit focus mode" : "Focus mode"} (${keyHint("focus-mode")})`;
   if (main.dataset.view !== "preview") view?.focus();
 }
 
@@ -406,30 +432,57 @@ function renderStatus() {
   el("sync-status").title = syncMessage;
   setStatus("build-status", buildError ? "circleAlert" : building ? "refresh" : buildStale ? null : "check", buildMessage,
     buildError ? "error" : building ? "working" : buildStale ? "" : "good");
-  el<HTMLButtonElement>("build-status").disabled = !currentBuildLog && !buildIssues.length;
-  el<HTMLButtonElement>("build").disabled = !workspace.project?.main || building || applying;
-  el<HTMLButtonElement>("compile-empty").disabled = el<HTMLButtonElement>("build").disabled;
-  el<HTMLButtonElement>("new-file").disabled = !workspace.project || applying || switching || switchingFile;
-  el<HTMLButtonElement>("build-settings").disabled = building || !workspace.project || !workspace.files.some(file => /\.tex$/i.test(file.path));
+  renderBuildControls();
+  for (const id of ["new-file", "new-folder"]) el<HTMLButtonElement>(id).disabled = !workspace.project || applying || switching || switchingFile;
   el<HTMLButtonElement>("find-button").disabled = !view;
   el<HTMLButtonElement>("format-button").disabled = !view || !canFormatLatex(activeFile?.path) || switching || switchingFile || applying;
   el("formatter-settings").hidden = !view || !canFormatLatex(activeFile?.path);
   el<HTMLButtonElement>("focus-button").disabled = !workspace.project;
   el<HTMLButtonElement>("reveal-pdf").disabled = !view || !workspace.project?.main || building || applying;
-  el<HTMLButtonElement>("search-project").disabled = !workspace.project;
+  renderSidebar();
   el<HTMLButtonElement>("insert-block").disabled = !view || !/\.(tex|ltx)$/i.test(activeFile?.path ?? "") || applying;
   const cloud = el<HTMLButtonElement>("cloud-button");
   const connected = !!workspace.project?.connection;
-  const label = connected ? syncing ? "Syncing…" : "Sync Overleaf" : "Connect Overleaf";
+  const label = syncing ? "Syncing…" : "Sync";
   if (cloud.dataset.label !== label) {
     cloud.dataset.label = label;
-    cloud.title = label;
-    cloud.setAttribute("aria-label", label);
-    cloud.innerHTML = icon(connected ? "refresh" : "cloud") + `<span>${label}</span>`;
+    cloud.title = syncing ? label : "Sync with Overleaf";
+    cloud.setAttribute("aria-label", cloud.title);
+    cloud.innerHTML = icon(syncing ? "refresh" : "cloudCheck") + `<span>${label}</span>`;
   }
+  cloud.hidden = !connected;
   cloud.disabled = (connected && !!syncingProject) || switching;
   cloud.classList.toggle("working", syncing);
   renderExport();
+}
+
+function renderBuildControls() {
+  const project = workspace.project;
+  const busy = building || applying || switching || switchingFile || refreshing || recovering;
+  const hasSource = workspace.files.some(file => file.editable && /\.tex$/i.test(file.path));
+  const canRecompile = buildStale && !buildError && !!project?.main;
+  const status = el<HTMLButtonElement>("build-status");
+  status.disabled = busy || (!canRecompile && !currentBuildLog && !buildIssues.length);
+  status.title = canRecompile ? "Compile to refresh the PDF" : "Show build output";
+  status.setAttribute("aria-expanded", String(!el("build-log").hidden));
+  const build = el<HTMLButtonElement>("build");
+  build.disabled = !project?.main || busy;
+  build.title = project?.main ? `Compile ${project.main} (${keyHint("build")})` : "Choose a main .tex file to compile";
+  el("build-label").textContent = building ? "Compiling…" : "Compile";
+  el<HTMLButtonElement>("build-settings").disabled = busy || !hasSource;
+  const emptyTitle = el("preview-empty-title");
+  emptyTitle.textContent = building ? "Compiling…" : buildError ? "Compilation failed" : "No PDF yet";
+  const hint = el("preview-empty-hint");
+  hint.textContent = project?.main || building ? "" : hasSource ? "Choose which .tex file to compile." : "Create a .tex file to start the preview.";
+  hint.hidden = !hint.textContent;
+  const action = el<HTMLButtonElement>("compile-empty");
+  action.hidden = building;
+  action.disabled = !project || busy;
+  const label = buildError ? "Show issues" : project?.main ? "Compile project" : hasSource ? "Choose main file" : "New .tex file";
+  if (action.dataset.label !== label) {
+    action.dataset.label = label;
+    action.innerHTML = icon(buildError ? "triangleAlert" : project?.main ? "play" : hasSource ? "fileCode" : "plus") + ` ${label}`;
+  }
 }
 
 function renderExport() {
@@ -443,7 +496,13 @@ function fileName(path: string) {
 }
 
 function fileSymbol(path: string): Icon {
-  return /\.(tex|cls|sty)$/i.test(path) ? "fileCode" : /\.bib$/i.test(path) ? "bookOpen" : "file";
+  if (/\.(tex|ltx|latex)$/i.test(path)) return "fileCode";
+  if (/\.(cls|sty|tikz|pgf)$/i.test(path)) return "structure";
+  if (/\.bib$/i.test(path)) return "bookOpen";
+  if (/\.pdf$/i.test(path)) return "filePdf";
+  if (/\.(png|jpe?g|webp|gif|svg|eps)$/i.test(path)) return "fileImage";
+  if (/\.(md|txt|log)$/i.test(path)) return "fileText";
+  return "file";
 }
 
 function persistTabs() {
@@ -489,6 +548,8 @@ function rememberEditor() {
 }
 
 function renderTabs(keepFocus = false, animate = false) {
+  closeTabsMenu();
+  el("open-tabs").hidden = tabs.length < 2;
   const left = tabBar.scrollLeft;
   const positions = animate && !reducedMotion.matches
     ? new Map([...tabBar.querySelectorAll<HTMLElement>("[data-tab]")].map(tab => [tab.dataset.tab, tab.getBoundingClientRect().left]))
@@ -501,6 +562,7 @@ function renderTabs(keepFocus = false, animate = false) {
     const wrapper = document.createElement("div");
     wrapper.className = "editor-tab";
     wrapper.dataset.tab = path;
+    wrapper.dataset.type = fileSymbol(path);
     wrapper.draggable = true;
     wrapper.classList.toggle("pinned", pinnedTabs.has(path));
     wrapper.setAttribute("role", "presentation");
@@ -557,6 +619,32 @@ function renderTabs(keepFocus = false, animate = false) {
   if (!activeFile) editorHost.removeAttribute("aria-labelledby");
 }
 
+function closeTabsMenu() {
+  tabPopover.hidden = true;
+  el("open-tabs").setAttribute("aria-expanded", "false");
+}
+
+function showTabsMenu() {
+  if (!tabPopover.hidden) return closeTabsMenu();
+  const trigger = el("open-tabs");
+  tabPopover.replaceChildren();
+  for (const path of tabs) {
+    const file = workspace.files.find(entry => entry.path === path);
+    if (!file) continue;
+    const row = textButton(path, () => { closeTabsMenu(); run(() => openFile(file)); }, "popover-item");
+    row.insertAdjacentHTML("afterbegin", icon(pinnedTabs.has(path) ? "pin" : fileSymbol(path)));
+    row.title = path;
+    if (path === activeFile?.path) row.setAttribute("aria-current", "true");
+    tabPopover.append(row);
+  }
+  const anchor = trigger.getBoundingClientRect();
+  tabPopover.hidden = false;
+  tabPopover.style.top = `${anchor.bottom + 6}px`;
+  tabPopover.style.left = `${Math.max(8, anchor.right - tabPopover.offsetWidth)}px`;
+  trigger.setAttribute("aria-expanded", "true");
+  (tabPopover.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? tabPopover.querySelector("button"))?.focus();
+}
+
 function togglePin(path = activeFile?.path) {
   if (!path || !tabs.includes(path)) return;
   if (pinnedTabs.has(path)) pinnedTabs.delete(path);
@@ -609,6 +697,7 @@ function treeRow(label: string, depth: number, symbol: Icon, action: () => void,
   button.className = `tree-row ${type}`;
   button.style.paddingLeft = `${8 + depth * 16}px`;
   const name = document.createElement("span");
+  name.className = "tree-name";
   name.textContent = label;
   button.innerHTML = icon(symbol);
   button.append(name);
@@ -616,19 +705,29 @@ function treeRow(label: string, depth: number, symbol: Icon, action: () => void,
   return button;
 }
 
-function showEntryMenu(event: MouseEvent, actions: Array<[string, () => void | Promise<unknown>]>) {
+let entryMenuAnchor: HTMLElement | undefined;
+
+function closeEntryMenu(restoreFocus = false) {
+  el("entry-menu").hidden = true;
+  if (restoreFocus) entryMenuAnchor?.focus();
+  entryMenuAnchor = undefined;
+}
+
+function showEntryMenu(event: MouseEvent, actions: ReadonlyArray<readonly [string, () => void | Promise<unknown>]>) {
   event.preventDefault();
   event.stopPropagation();
   closeMenu();
+  closeTabsMenu();
+  entryMenuAnchor = event.currentTarget as HTMLElement;
   const menu = el("entry-menu");
   menu.replaceChildren();
   for (const [label, action] of actions) {
-    const button = textButton(label, () => { menu.hidden = true; run(action); }, "popover-item");
+    const button = textButton(label, () => { closeEntryMenu(true); run(action); }, "popover-item");
     button.setAttribute("role", "menuitem");
     menu.append(button);
   }
   menu.hidden = false;
-  const anchor = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const anchor = entryMenuAnchor.getBoundingClientRect();
   menu.style.left = `${Math.max(5, Math.min(event.clientX || anchor.left, innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${Math.max(5, Math.min(event.clientY || anchor.bottom, innerHeight - menu.offsetHeight - 8))}px`;
   menu.querySelector("button")?.focus();
@@ -670,14 +769,45 @@ function showFileMenu(event: MouseEvent, path: string, folder: boolean) {
     ["Move to Trash…", () => trashEntry(path)],
   ] : [
     ["Open", () => openFile(workspace.files.find(file => file.path === path))],
+    ...(!building && /\.tex$/i.test(path) && path !== workspace.project?.main
+      ? [["Set as main document", () => configureBuild(path, workspace.project!.engine)] as const] : []),
     ["Rename…", () => renameEntry(path)],
     ["Show in file manager", () => api.reveal(workspace.project!.id, path)],
     ["Move to Trash…", () => trashEntry(path)],
   ]);
 }
 
+function navigateFiles(event: KeyboardEvent) {
+  const row = (event.target as HTMLElement).closest<HTMLButtonElement>(".tree-row");
+  if (!row || event.altKey || event.metaKey || event.ctrlKey ||
+      !["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End", "F2"].includes(event.key)) return;
+  const rows = [...el("files").querySelectorAll<HTMLButtonElement>(".tree-row")];
+  const index = rows.indexOf(row);
+  let focus: HTMLElement | undefined;
+  switch (event.key) {
+    case "ArrowDown": focus = rows[index + 1]; break;
+    case "ArrowUp": focus = rows[index - 1]; break;
+    case "Home": focus = rows[0]; break;
+    case "End": focus = rows.at(-1); break;
+    case "ArrowRight":
+      if (row.getAttribute("aria-expanded") === "false") row.click();
+      else if (row.dataset.folder && (rows[index + 1]?.dataset.path ?? rows[index + 1]?.dataset.folder)?.startsWith(row.dataset.folder)) focus = rows[index + 1];
+      break;
+    case "ArrowLeft": {
+      if (row.getAttribute("aria-expanded") === "true") { row.click(); break; }
+      const parent = directoryOf(row.dataset.path ?? row.dataset.folder?.slice(0, -1) ?? "");
+      focus = rows.find(item => item.dataset.folder === parent + "/");
+      break;
+    }
+    case "F2": renameEntry(row.dataset.path ?? row.dataset.folder!.slice(0, -1)); break;
+  }
+  event.preventDefault();
+  focus?.focus();
+}
+
 function renderFiles() {
   const target = el("files");
+  const focused = target.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
   target.replaceChildren();
   if (workspace.project && !workspace.files.length && !workspace.folders?.length) {
     const empty = document.createElement("p");
@@ -707,10 +837,17 @@ function renderFiles() {
       const row = treeRow(fileName(file.path), depth, fileSymbol(file.path), () => run(() => openFile(file)), "file-row");
       row.title = file.path;
       row.dataset.path = file.path;
+      row.dataset.type = fileSymbol(file.path);
       row.draggable = true;
       row.addEventListener("dragstart", event => beginEntryDrag(event, file.path, "file"));
       row.addEventListener("contextmenu", event => showFileMenu(event, file.path, false));
-      row.classList.toggle("bib", /\.bib$/i.test(file.path));
+      if (file.path === workspace.project?.main) {
+        const marker = document.createElement("small");
+        marker.className = "main-file-marker";
+        marker.textContent = "Main";
+        row.append(marker);
+        row.title += " · Main document";
+      }
       row.classList.toggle("selected", activeFile?.path === file.path);
       if (activeFile?.path === file.path) row.setAttribute("aria-current", "true");
       target.append(row);
@@ -741,6 +878,10 @@ function renderFiles() {
     direct.filter(file => file !== mainFile).forEach(fileRow);
   }
   addRows(workspace.files, workspace.folders ?? []);
+  if (focused) {
+    [...target.querySelectorAll<HTMLButtonElement>(".tree-row")].find(row =>
+      focused.dataset.path ? row.dataset.path === focused.dataset.path : row.dataset.folder === focused.dataset.folder)?.focus({ preventScroll: true });
+  }
 }
 
 function renderBreadcrumbs() {
@@ -761,8 +902,7 @@ function renderBreadcrumbs() {
     }
     const folder = parts.slice(0, index + 1).join("/") + "/";
     crumbs.append(textButton(part, () => {
-      closeProjectSearch();
-      showSidebar(true);
+      showSidebarPanel("files");
       for (const key of collapse) if (folder.startsWith(key)) collapse.delete(key);
       renderFiles();
       [...el("files").querySelectorAll<HTMLButtonElement>("[data-folder]")].find(row => row.dataset.folder === folder)?.focus();
@@ -806,7 +946,12 @@ function renderOutline() {
   } else {
     outlineEntries = symbols.outline;
   }
-  el("outline-section").hidden = outlineEntries.length === 0 || !el("project-search-panel").hidden;
+  if (!outlineEntries.length) {
+    const empty = document.createElement("p");
+    empty.className = "sidebar-empty";
+    empty.textContent = "Add a section or chapter to outline your document.";
+    outline.append(empty);
+  }
   for (const heading of outlineEntries) {
     const button = document.createElement("button");
     button.type = "button";
@@ -835,7 +980,10 @@ function renderCursor() {
   cursor.textContent = `Ln ${line.number}, Col ${position - line.from + 1}`;
   const headings = [...el("outline").querySelectorAll<HTMLButtonElement>("button")];
   const selected = headings.findLast(heading => heading.dataset.path === activeFile?.path && Number(heading.dataset.line) <= line.number);
-  headings.forEach(heading => heading.classList.toggle("current-heading", heading === selected));
+  for (const heading of headings) {
+    heading.classList.toggle("current-heading", heading === selected);
+    heading.setAttribute("aria-current", heading === selected ? "location" : "false");
+  }
 }
 
 function edited(update: ViewUpdate) {
@@ -916,7 +1064,7 @@ async function formatAndSave(reportEmpty: boolean) {
   await flush();
   if (view !== target || (!count && !reportEmpty)) return;
   clearTimeout(formatStatusTimer);
-  setStatus("format-status", "sparkles", count ? "Source formatted" : "No formatting changes applied", "format");
+  setStatus("format-status", "format", count ? "Source formatted" : "No formatting changes applied", "format");
   formatStatusTimer = window.setTimeout(() => setStatus("format-status", null, ""), 2600);
 }
 
@@ -1004,7 +1152,24 @@ function projectWelcome() {
     button.prepend(mark);
     return button;
   });
-  editorPlaceholder("files", "Start a LaTeX project", "", ...choices);
+  editorPlaceholder("stack", "Open a LaTeX project", "", ...choices);
+  if (!workspace.recent.length) return;
+  const recent = document.createElement("section");
+  recent.className = "welcome-recent";
+  const heading = document.createElement("h2");
+  heading.textContent = "Recent projects";
+  recent.append(heading);
+  for (const project of workspace.recent.slice(0, 4)) {
+    const entry = textButton("", () => run(() => changeProject(() => api.selectProject(project.id))), "popover-item");
+    entry.innerHTML = icon(project.connection ? "cloud" : "folder");
+    const name = document.createElement("span");
+    name.className = "recent-name";
+    name.textContent = project.name;
+    entry.append(name);
+    entry.title = project.root;
+    recent.append(entry);
+  }
+  el("editor-empty").append(recent);
 }
 
 function textButton(label: string, callback: () => void, kind = "secondary-button") {
@@ -1044,6 +1209,7 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
     saveError = "";
     savePending = false;
     if (project && file) {
+      if (!reload) for (const folder of collapse) if (file.path.startsWith(folder)) collapse.delete(folder);
       if (!tabs.includes(file.path)) tabs.push(file.path);
       recentTabs = [file.path, ...recentTabs.filter(path => path !== file.path)].slice(0, 16);
       if (loaded) {
@@ -1092,6 +1258,7 @@ async function loadWorkspace(next: Workspace, first = false) {
   ++symbolsRevision;
   clearTimeout(symbolsTimer);
   clearTimeout(outlineTimer);
+  previousSidebarPanel = "files";
   closeProjectSearch(false);
   const remembered = restoreTabs(next.project?.id);
   collapse.clear();
@@ -1156,22 +1323,22 @@ function openFolder() {
   return changeProject(() => api.openFolder());
 }
 
-function openProjectSearch() {
+function openProjectSearch(useSelection = true) {
   const id = workspace.project?.id;
   if (!id) return;
+  sidebarPanel = "search";
   showSidebar(true);
-  el("files-section").hidden = true;
-  el("outline-section").hidden = true;
-  const selection = view && view.state.selection.main;
+  const selection = useSelection && view?.state.selection.main;
   const text = selection && !selection.empty ? view?.state.sliceDoc(selection.from, selection.to) : undefined;
   searchProjectPanel.open(id, text);
 }
 
 function closeProjectSearch(focus = true) {
   searchProjectPanel.close();
-  el("files-section").hidden = false;
-  el("outline-section").hidden = outlineEntries.length === 0;
-  if (focus) view?.focus();
+  sidebarPanel = previousSidebarPanel;
+  renderSidebar();
+  if (focus && main.dataset.view !== "preview" && view) view.focus();
+  else if (focus) sidebarButtons.find(button => button.dataset.panel === sidebarPanel)?.focus();
 }
 
 async function revealSource(location: SourceLocation, length = 0) {
@@ -1508,6 +1675,7 @@ function renderBuildIssues() {
 function showBuildPanel(panel: "issues" | "log") {
   if (main.dataset.view === "editor") showView("split");
   el("build-log").hidden = false;
+  el("build-status").setAttribute("aria-expanded", "true");
   el("build-issues").hidden = panel !== "issues";
   el("log-text").hidden = panel !== "log";
   el("issues-tab").setAttribute("aria-pressed", String(panel === "issues"));
@@ -1516,7 +1684,19 @@ function showBuildPanel(panel: "issues" | "log") {
 
 function toggleBuildPanel() {
   if (el("build-log").hidden) showBuildPanel("issues");
-  else el("build-log").hidden = true;
+  else closeBuildPanel();
+}
+
+function closeBuildPanel() {
+  el("build-log").hidden = true;
+  el("build-status").setAttribute("aria-expanded", "false");
+}
+
+function clickPreviewAction() {
+  if (buildError) return showBuildPanel("issues");
+  if (workspace.project?.main) return build();
+  if (workspace.files.some(file => file.editable && /\.tex$/i.test(file.path))) return buildSettings();
+  return newFile();
 }
 
 function closeMenu() {
@@ -1529,6 +1709,7 @@ function showMenu() {
     closeMenu();
     return;
   }
+  closeTabsMenu();
   popover.replaceChildren();
   function item(symbol: Icon, label: string, callback: () => void | Promise<unknown>) {
     const button = document.createElement("button");
@@ -1559,7 +1740,9 @@ function showMenu() {
     section.textContent = "Recent projects";
     popover.append(section);
     for (const recent of workspace.recent.slice(0, 8)) {
-      const button = item(recent.connection ? "cloud" : "folder", recent.name, () => changeProject(() => api.selectProject(recent.id)));
+      const button = item(recent.connection ? "cloud" : "folder", recent.name,
+        () => project?.id === recent.id ? el("project-menu").focus() : changeProject(() => api.selectProject(recent.id)));
+      button.title = recent.root;
       if (project?.id === recent.id) {
         button.classList.add("current-project");
         const check = document.createElement("span");
@@ -1580,23 +1763,35 @@ function quickCommands(): QuickItem[] {
   const commands = [
     action("New project", "new", "plus"), action("Open folder", "open", "folderOpen"),
     action("Template library", "templates", "bookOpen"),
-    action("Search project text", "project-search", "search"),
-    action("Compile project", "build", "play"), action("Show build issues", "issues", "triangleAlert"),
-    action(focusRestore ? "Exit focus mode" : "Enter focus mode", "focus-mode", "scan"),
-    action("Go to line", "goto-line", "list"), action("Find in file", "find", "search"),
-    action("Find and replace", "find-options", "settings"),
-    action("Insert LaTeX block", "insert-block", "plus"), action("Reveal source in PDF", "reveal-pdf", "crosshair"),
-    action("Reopen closed tab", "reopen-tab", "files"), action("Import files", "import", "upload"),
-    action("Source view", "source-view", "fileCode"), action("Split view", "split-view", "columns2"),
-    action("PDF view", "pdf-view", "fileText"), action("Settings", "settings", "gear"),
+    action("Settings", "settings", "gear"),
     action("Keyboard shortcuts", "shortcuts", "list"),
     { label: "Editor settings", symbol: "fileCode", action: () => openSettings("editor") } satisfies QuickItem,
-    { label: "Formatter settings", symbol: "sparkles", action: () => openSettings("formatter") } satisfies QuickItem,
+    { label: "Formatter settings", symbol: "format", action: () => openSettings("formatter") } satisfies QuickItem,
     { label: preferences.vimMode ? "Disable Vim mode" : "Enable Vim mode", symbol: "terminal", action: toggleVim } satisfies QuickItem,
-    { label: "Change split layout", symbol: "rows2", action: () => setSplitDirection(splitDirection === "side" ? "stack" : "side") } satisfies QuickItem,
   ];
+  if (!workspace.project?.connection) commands.push({ label: "Connect Overleaf", symbol: "cloud", action: connect });
+  if (!workspace.project) return commands;
+  commands.push(
+    action("New file", "new-file", "plus"), action("Import files", "import", "upload"),
+    action("Search project text", "project-search", "search"),
+    { label: "Show project files", symbol: "folder", action: () => showSidebarPanel("files") },
+    { label: "Show document outline", symbol: "list", action: () => showSidebarPanel("outline") },
+    action("Toggle project sidebar", "toggle-sidebar", "panelLeft"),
+    action(focusRestore ? "Exit focus mode" : "Enter focus mode", "focus-mode", "scan"),
+    action("Source view", "source-view", "fileCode"), action("Split view", "split-view", "columns2"),
+    action("PDF view", "pdf-view", "filePdf"),
+    { label: "Change split layout", symbol: "rows2", action: () => setSplitDirection(splitDirection === "side" ? "stack" : "side") },
+  );
+  if (workspace.project.main) commands.push(action("Compile project", "build", "play"));
+  if (currentBuildLog || buildIssues.length) commands.push(action("Show build issues", "issues", "triangleAlert"));
+  if (closedTabs.length) commands.push(action("Reopen closed tab", "reopen-tab", "files"));
+  if (view) {
+    commands.push(action("Go to line", "goto-line", "list"), action("Find in file", "find", "search"), action("Find and replace", "find-options", "settings"));
+    if (/\.(tex|ltx)$/i.test(activeFile?.path ?? "")) commands.push(action("Insert LaTeX block", "insert-block", "plus"));
+    if (workspace.project.main) commands.push(action("Reveal source in PDF", "reveal-pdf", "crosshair"));
+    if (canFormatLatex(activeFile?.path)) commands.push(action("Format document", "format-document", "format"));
+  }
   if (activeFile) {
-    if (canFormatLatex(activeFile.path)) commands.push(action("Format document", "format-document", "sparkles"));
     commands.push({ label: pinnedTabs.has(activeFile.path) ? "Unpin current tab" : "Pin current tab", symbol: "pin", action: () => togglePin() });
   }
   if (workspace.project?.connection) commands.push(action("Sync Overleaf", "sync", "refresh"));
@@ -1715,6 +1910,7 @@ function chooseQuickItem(index: number) {
 function openQuickPalette() {
   if (dialog.open || quick.open) return;
   closeMenu();
+  closeTabsMenu();
   quickInput.value = "";
   quick.showModal();
   renderQuickItems();
@@ -1729,6 +1925,7 @@ function showDialog(options: {
 }) {
   if (dialog.open) return;
   closeMenu();
+  closeTabsMenu();
   dialog.dataset.variant = options.variant ?? "";
   el("dialog-icon").innerHTML = icon(options.symbol);
   el("dialog-title").textContent = options.title;
@@ -1753,10 +1950,10 @@ async function setPreferences(next: Preferences) {
   el("formatter-settings").textContent = `${next.tabSize} spaces`;
   for (const [id, name, label] of [
     ["build", "build", "Compile"], ["quick-open", "quick-open", "Quick Open"],
-    ["settings", "settings", "Settings"], ["settings-collapsed", "settings", "Settings"],
+    ["settings", "settings", "Settings"], ["toggle-sidebar", "toggle-sidebar", "Toggle sidebar"],
     ["find-button", "find", "Find in file"], ["search-project", "project-search", "Search project"],
     ["reveal-pdf", "reveal-pdf", "Reveal source in PDF"], ["format-button", "format-document", "Format LaTeX"],
-    ["focus-button", "focus-mode", "Focus mode"], ["toggle-sidebar", "toggle-sidebar", "Toggle sidebar"],
+    ["focus-button", "focus-mode", "Focus mode"],
   ]) el(id).title = label + " (" + keyHint(name) + ")";
   configureEditor(view, next);
   view?.requestMeasure();
@@ -1793,7 +1990,8 @@ async function openSettings(section?: string) {
       if (!preferences.autoCompile || !wasAutomatic || buildStale || !preview.hasDocument) queueCompile();
     },
   });
-  settings.filter.focus();
+  if (section) settings.root.querySelector<HTMLElement>('.settings-nav-button.selected')?.focus();
+  else settings.filter.focus();
 }
 
 function openMcpSettings() {
@@ -1996,22 +2194,25 @@ function buildSettings() {
   if (!project || building) return;
   const candidates = workspace.files.filter(file => file.editable && /\.tex$/i.test(file.path));
   showDialog({
-    title: "Compiler settings", symbol: "settings", label: "Save settings", description: "",
+    title: "Compiler settings", symbol: "settings", label: "Save settings", description: "The main document is the .tex file Quire compiles.",
     fields: [
       select("Main document", "main", candidates.map(file => [file.path, file.path]), project.main ?? ""),
       select("LaTeX engine", "engine", [["pdflatex", "pdfLaTeX"], ["xelatex", "XeLaTeX"], ["lualatex", "LuaLaTeX"]], project.engine),
     ],
-    submit: async data => {
-      const main = value(data, "main");
-      const engine = value(data, "engine") as Engine;
-      if (project.main === main && project.engine === engine) return;
-      workspace.project = await api.configureBuild(project.id, main, engine);
-      invalidatePreview();
-      queueCompile();
-      renderFiles();
-      renderStatus();
-    },
+    submit: data => configureBuild(value(data, "main"), value(data, "engine") as Engine),
   });
+}
+
+async function configureBuild(main: string, engine: Engine) {
+  const project = workspace.project;
+  if (!project || building || switching || applying || (project.main === main && project.engine === engine)) return;
+  const configured = await api.configureBuild(project.id, main, engine);
+  if (workspace.project?.id !== project.id) return;
+  workspace.project = configured;
+  invalidatePreview();
+  queueCompile();
+  renderFiles();
+  renderStatus();
 }
 
 form.addEventListener("submit", event => {
@@ -2045,6 +2246,7 @@ el("close-dialog").addEventListener("click", () => dialog.close());
 el("cancel-dialog").addEventListener("click", () => dialog.close());
 
 el("project-menu").addEventListener("click", showMenu);
+el("open-tabs").addEventListener("click", showTabsMenu);
 el("quick-open").addEventListener("click", openQuickPalette);
 quickInput.addEventListener("input", renderQuickItems);
 quickInput.addEventListener("keydown", event => {
@@ -2064,48 +2266,48 @@ el("quick-form").addEventListener("submit", event => {
 });
 document.addEventListener("click", event => {
   if (!(event.target as HTMLElement).closest(".project-picker")) closeMenu();
-  if (!(event.target as HTMLElement).closest("#entry-menu")) el("entry-menu").hidden = true;
+  if (!(event.target as HTMLElement).closest("#entry-menu")) closeEntryMenu();
+  if (!(event.target as HTMLElement).closest("#open-tabs, #tabs-popover")) closeTabsMenu();
   if (!(event.target as HTMLElement).closest(".page-nav")) closePageJump();
 });
 document.addEventListener("keydown", event => {
   const entryMenu = el("entry-menu");
-  if (!entryMenu.hidden) {
-    if (event.key === "Escape") { entryMenu.hidden = true; event.preventDefault(); }
-    else if (["ArrowDown", "ArrowUp"].includes(event.key)) {
-      const items = [...entryMenu.querySelectorAll("button")];
-      const current = items.indexOf(document.activeElement as HTMLButtonElement);
-      const next = current + (event.key === "ArrowDown" ? 1 : -1);
-      items[(next + items.length) % items.length]?.focus();
-      event.preventDefault();
-    }
+  const open = [entryMenu, tabPopover, popover].find(menu => !menu.hidden);
+  if (!open) return;
+  if (event.key === "Escape") {
+    if (open === entryMenu) closeEntryMenu(true);
+    else if (open === tabPopover) { closeTabsMenu(); el("open-tabs").focus(); }
+    else { closeMenu(); el("project-menu").focus(); }
+    event.preventDefault();
     return;
   }
-  if (event.key === "Escape" && !popover.hidden) {
-    closeMenu();
-    el("project-menu").focus();
-  }
-  if (popover.hidden || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
-  const buttons = [...popover.querySelectorAll("button")];
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const buttons = [...open.querySelectorAll("button")];
   const index = buttons.findIndex(button => button === document.activeElement);
-  buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+  const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
+    (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+  buttons[next]?.focus();
   event.preventDefault();
 });
-el("cloud-button").addEventListener("click", () => run(workspace.project?.connection ? () => sync(true) : connect));
+el("cloud-button").addEventListener("click", () => run(() => sync(true)));
 el("toggle-sidebar").addEventListener("click", () => showSidebar(main.classList.contains("sidebar-hidden")));
+for (const button of sidebarButtons) button.addEventListener("click", () => {
+  const panel = button.dataset.panel as SidebarPanel;
+  if (panel === "search") openProjectSearch(false);
+  else showSidebarPanel(panel);
+});
+el("files").addEventListener("keydown", navigateFiles);
 el("build").addEventListener("click", () => void build());
-el("compile-empty").addEventListener("click", () => void build());
+el("compile-empty").addEventListener("click", () => run(clickPreviewAction));
 el("focus-button").addEventListener("click", toggleFocusMode);
 el("new-file").addEventListener("click", () => newFile());
-el("search-project").addEventListener("click", openProjectSearch);
-el("close-project-search").addEventListener("click", () => closeProjectSearch());
+el("new-folder").addEventListener("click", () => newFolder());
 el("build-settings").addEventListener("click", buildSettings);
 el("find-button").addEventListener("click", findInFile);
 el("format-button").addEventListener("click", () => run(formatDocument));
 el("insert-block").addEventListener("click", openInsert);
 el("settings").addEventListener("click", () => run(() => openSettings()));
-el("templates").addEventListener("click", () => run(openTemplateLibrary));
 el("formatter-settings").addEventListener("click", () => run(() => openSettings("formatter")));
-el("settings-collapsed").addEventListener("click", () => run(() => openSettings()));
 el("reveal-pdf").addEventListener("click", () => run(() => revealPdf()));
 el("preview-scroll").addEventListener("click", event => run(() => revealFromPdf(event)));
 el("zoom-out").addEventListener("click", () => preview.zoom(-0.1));
@@ -2150,10 +2352,13 @@ el("recover-save").addEventListener("click", () => run(async () => {
   await refreshProject();
   view?.focus();
 }));
-el("build-status").addEventListener("click", toggleBuildPanel);
+el("build-status").addEventListener("click", () => {
+  if (buildStale && !buildError) void build();
+  else toggleBuildPanel();
+});
 el("issues-tab").addEventListener("click", () => showBuildPanel("issues"));
 el("log-tab").addEventListener("click", () => showBuildPanel("log"));
-el("close-log").addEventListener("click", () => { el("build-log").hidden = true; });
+el("close-log").addEventListener("click", () => { closeBuildPanel(); el("build-status").focus(); });
 viewButtons.forEach(button => button.addEventListener("click", () => showView(button.dataset.view!)));
 tabBar.addEventListener("keydown", event => {
   if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;

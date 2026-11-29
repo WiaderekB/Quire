@@ -21,12 +21,12 @@ export function projectSearch(root: HTMLElement, open: (match: ProjectMatch) => 
     const revision = ++generation;
     const query = input.value;
     const current = id;
-    if (!current || !query) {
-      clear("");
+    if (!current || !query.trim()) {
+      clear("Type to search in all project files.");
       return;
     }
+    clear("Searching…");
     timer = window.setTimeout(async () => {
-      clear("Searching…");
       try {
         const enabled = (name: string) => filters.find(button => button.dataset.filter === name)?.getAttribute("aria-pressed") === "true";
         const data = await api.searchProject(current, query, { caseSensitive: enabled("case"), wholeWord: enabled("word") });

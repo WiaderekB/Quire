@@ -154,7 +154,7 @@ export function settingsView(
   }
   for (const control of [indentation, braces, blanks]) control.addEventListener("change", updateFormatPreview);
   updateFormatPreview();
-  category("formatter", "Formatter", "sparkles", [
+  category("formatter", "Formatter", "format", [
     preferencesCheckbox("Format after typing", "formatWhileTyping", preferences.formatWhileTyping),
     preferencesCheckbox("Format on Save", "formatOnSave", preferences.formatOnSave),
     indentation, braces, blanks, formatterHint, formatPreview,
