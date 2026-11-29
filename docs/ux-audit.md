@@ -5,17 +5,17 @@ Audyt objął otwieranie i tworzenie projektów, nawigację po plikach, wyszukiw
 | Obszar | Problem | Zmiana |
 | --- | --- | --- |
 | Start i powrót do pracy | Projekty ostatnio używane były schowane w menu. Akcja połączenia z Overleaf zajmowała miejsce w lokalnym projekcie. | Ekran startowy pokazuje ostatnie projekty, gdy są dostępne. Połączenie jest dostępne w menu projektu i Quick Open. Przycisk synchronizacji pojawia się w połączonym projekcie. |
-| Pliki i konspekt | Długie drzewo plików spychało konspekt. Utworzenie folderu wymagało menu. | Pliki, konspekt i wyszukiwanie przełącza się w nagłówku panelu bocznego. W widoku plików są też akcje tworzenia pliku i folderu. Strzałki sterują drzewem, a F2 otwiera zmianę nazwy. |
+| Pliki i konspekt | Zmiana widoku bocznego chowała pliki. Utworzenie folderu wymagało menu. | Drzewo plików ma własny nagłówek z akcjami. Rozwijany konspekt jest pod drzewem. Strzałki sterują drzewem, a F2 otwiera zmianę nazwy. |
 | Karty i polecenia | Przy wielu kartach część nazw znikała poza paskiem. Quick Open pokazywał polecenia wymagające otwartego projektu już na ekranie startowym. | Lista otwartych kart pokazuje pełne ścieżki. Obsługuje strzałki, Home, End i Escape. Quick Open uwzględnia stan projektu i edytora. |
-| Wyszukiwanie | Po zmianie zapytania dało się jeszcze kliknąć wynik poprzedniego wyszukiwania. Zamknięcie wyszukiwania zawsze wracało do listy plików. | Wyniki aktualizują się dla nowego zapytania, a pasek pokazuje postęp albo brak trafień. Zamknięcie wraca do poprzedniego widoku bocznego. |
+| Wyszukiwanie | Wyniki zajmowały wąski panel i rozszerzały go kosztem edytora. | Wyszukiwanie otwiera osobne okno z wynikami pogrupowanymi według pliku oraz filtrami wielkości liter i całych słów. Można je otworzyć nawet przy schowanym panelu bocznym. |
 | Kompilacja | Trudno było rozpoznać dokument główny i rozpocząć pracę w pustym folderze. | Plik używany do kompilacji ma etykietę **Main**. Można go zmienić z menu pliku. Pusty podgląd prowadzi do utworzenia pliku lub wyboru dokumentu głównego. Status nieaktualnego PDF uruchamia ponowną kompilację. |
-| Wąskie okno i tryb skupienia | Przy wąskim podglądzie strzałki stron znikały. | Paski narzędzi mogą przejść do dwóch wierszy. Tryb skupienia pokazuje sam edytor na pełnym ekranie i przywraca poprzedni układ po naciśnięciu Esc. |
+| Pełny ekran i tryb skupienia | Pasek rezerwował miejsce na niewidoczne przyciski macOS. Esc w Vim mógł przerwać tryb skupienia podczas edycji. | Odstęp znika na pełnym ekranie. Focus pokazuje kod z numerami linii zgodnie z ustawieniami. W Vim za wyjście odpowiada skrót Focus. |
 
 ## Wygląd
 
 Grafitowe powierzchnie, zwarte nagłówki paneli i niebieski akcent nawiązują do załączonych referencji. Kolor pomaga rozpoznać typ pliku, zaznaczenie i wynik operacji. Ikony interfejsu oraz znak aplikacji korzystają z Heroicons. Kodowanie kolorystyczne typów plików uzupełnia ich nazwy i rozszerzenia. [Heroicons](https://heroicons.com/)
 
-Oddzielenie widoków bocznych i skróty drzewa plików czerpią z nawigacji edytorów kodu. [Interfejs VS Code](https://code.visualstudio.com/docs/editing/getting-started/userinterface) · [Panel projektu Zed](https://zed.dev/docs/project-panel)
+Układ drzewa plików i skróty klawiszowe czerpią z nawigacji edytorów kodu. [Interfejs VS Code](https://code.visualstudio.com/docs/editing/getting-started/userinterface) · [Panel projektu Zed](https://zed.dev/docs/project-panel)
 
 ## Sprawdzenie
 

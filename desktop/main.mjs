@@ -268,20 +268,30 @@ async function initialize() {
   }
 }
 
+function isFullscreen() {
+  return !!window && (window.isFullScreen() || (isMac && window.isSimpleFullScreen()));
+}
+
+function reportFullscreen(active = isFullscreen()) {
+  window?.webContents.send("quire:fullscreen-changed", active);
+}
+
 const actions = {
   setFocusMode(active) {
     if (typeof active !== "boolean") throw new TypeError("Choose a valid focus mode.");
     if (!window || focusMode === active) return;
     focusMode = active;
-    const fullscreen = window.isFullScreen() || (isMac && window.isSimpleFullScreen());
     // Leave a fullscreen session the user entered before Focus mode in place.
-    const changeFullscreen = active ? !fullscreen : focusFullscreen;
+    const changeFullscreen = active ? !isFullscreen() : focusFullscreen;
     if (changeFullscreen) {
       focusFullscreen = active;
       if (isMac) window.setSimpleFullScreen(active);
       else window.setFullScreen(active);
     }
-    if (isMac) window.setWindowButtonVisibility(!active);
+    if (isMac) {
+      window.setWindowButtonVisibility(!active);
+      reportFullscreen();
+    }
   },
   async start() {
     const project = state.projects.find(entry => entry.id === state.active);
@@ -696,7 +706,7 @@ function createWindow() {
     minHeight: 560,
     backgroundColor: windowBackground(),
     titleBarStyle: isMac ? "hiddenInset" : "default",
-    ...(isMac ? { trafficLightPosition: { x: 18, y: 23 } } : {}),
+    ...(isMac ? { trafficLightPosition: { x: 18, y: 20 } } : {}),
     webPreferences: {
       preload: path.join(appRoot, "desktop", "preload.cjs"),
       sandbox: true,
@@ -707,7 +717,10 @@ function createWindow() {
   if (!isMac) window.setAutoHideMenuBar(true);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", event => event.preventDefault());
+  window.webContents.on("did-finish-load", () => reportFullscreen());
+  window.on("enter-full-screen", () => reportFullscreen(true));
   window.on("leave-full-screen", () => {
+    reportFullscreen(false);
     if (!focusMode) return;
     focusMode = focusFullscreen = false;
     if (isMac) window.setWindowButtonVisibility(true);

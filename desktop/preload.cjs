@@ -25,5 +25,6 @@ contextBridge.exposeInMainWorld("quire", {
   dropTemplates: files => invoke("dropTemplates", files.map(file => webUtils.getPathForFile(file)).filter(Boolean)),
   platform: process.platform,
   onCommand: callback => ipcRenderer.on("quire:command", (_event, name) => callback(name)),
+  onFullscreenChange: callback => ipcRenderer.on("quire:fullscreen-changed", (_event, active) => callback(active)),
   onPrepareClose: callback => ipcRenderer.on("quire:prepare-close", () => callback()),
 });

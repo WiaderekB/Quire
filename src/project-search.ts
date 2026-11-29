@@ -1,7 +1,7 @@
 import { api } from "./api";
 import type { ProjectMatch } from "./api";
 
-export function projectSearch(root: HTMLElement, open: (match: ProjectMatch) => void, dismiss: () => void) {
+export function projectSearch(root: HTMLDialogElement, openResult: (match: ProjectMatch) => void) {
   const form = root.querySelector("form")!;
   const input = root.querySelector<HTMLInputElement>("input[type=search]")!;
   const filters = [...root.querySelectorAll<HTMLButtonElement>("[data-filter]")];
@@ -10,6 +10,12 @@ export function projectSearch(root: HTMLElement, open: (match: ProjectMatch) => 
   let id: string | undefined;
   let generation = 0;
   let timer = 0;
+
+  function close() {
+    ++generation;
+    clearTimeout(timer);
+    root.close();
+  }
 
   function clear(label: string) {
     results.replaceChildren();
@@ -55,7 +61,10 @@ export function projectSearch(root: HTMLElement, open: (match: ProjectMatch) => 
           hit.textContent = match.excerpt.slice(match.offset, match.offset + match.length);
           preview.append(match.excerpt.slice(0, match.offset), hit, match.excerpt.slice(match.offset + match.length));
           button.append(number, preview);
-          button.addEventListener("click", () => open(match));
+          button.addEventListener("click", () => {
+            close();
+            openResult(match);
+          });
           fragment.append(button);
         }
         results.replaceChildren(fragment);
@@ -74,12 +83,20 @@ export function projectSearch(root: HTMLElement, open: (match: ProjectMatch) => 
     event.preventDefault();
     results.querySelector("button")?.click();
   });
+  root.querySelector("#close-project-search")?.addEventListener("click", close);
+  root.addEventListener("cancel", event => {
+    event.preventDefault();
+    close();
+  });
   root.addEventListener("keydown", event => {
+    if (event.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      dismiss();
+      close();
+      return;
     }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if ((event.key !== "ArrowDown" && event.key !== "ArrowUp") ||
+        (event.target !== input && !results.contains(event.target as Node))) return;
     const buttons = [...results.querySelectorAll("button")];
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const next = current + (event.key === "ArrowDown" ? 1 : -1);
@@ -93,12 +110,12 @@ export function projectSearch(root: HTMLElement, open: (match: ProjectMatch) => 
       if (idOfProject !== id) input.value = "";
       id = idOfProject;
       if (selection && !/[\r\n]/.test(selection)) input.value = selection.slice(0, 160);
-      root.hidden = false;
+      root.showModal();
       input.focus();
       input.select();
       schedule();
     },
-    close() { ++generation; clearTimeout(timer); root.hidden = true; },
-    refresh() { if (!root.hidden && input.value) schedule(); },
+    close,
+    refresh() { if (root.open && input.value) schedule(); },
   };
 }

@@ -95,6 +95,7 @@ export interface QuireApi {
   setFocusMode(active: boolean): Promise<void>;
   close(confirm: boolean): Promise<void>;
   onCommand(callback: (name: string) => void): void;
+  onFullscreenChange(callback: (active: boolean) => void): void;
   onPrepareClose(callback: () => void): void;
 }
 

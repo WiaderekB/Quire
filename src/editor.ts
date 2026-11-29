@@ -132,9 +132,9 @@ export async function prepareEditor(preferences: Preferences) {
 }
 
 export function editorHandlesEscape(view: EditorView) {
-  const state = vimAdapter?.(view)?.state;
+  // Escape also cancels pending Vim commands in Normal mode.
   return view.composing || completionStatus(view.state) === "active" || searchPanelOpen(view.state) ||
-    !!(state?.dialog || state?.vim?.insertMode || state?.vim?.visualMode);
+    !!vimAdapter?.(view);
 }
 
 class NumberMarker extends GutterMarker {

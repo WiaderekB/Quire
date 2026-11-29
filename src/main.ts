@@ -27,25 +27,18 @@ import { texText } from "../desktop/templates.mjs";
 const mac = api.platform === "darwin";
 const shortcut = mac ? "⌘↵" : "Ctrl+↵";
 const settingsShortcut = mac ? "⌘," : "Ctrl+,";
-const quickShortcut = mac ? "⌘K" : "Ctrl+K";
 const app = document.querySelector<HTMLElement>("#app")!;
 app.classList.toggle("mac", mac);
 app.innerHTML = `
   <header class="topbar">
     <div class="top-leading">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">${icon("stack")}</span>
-        <span>Quire</span>
-      </div>
       <button id="toggle-sidebar" class="icon-button" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-controls="sidebar" aria-pressed="true">${icon("panelLeft")}</button>
-      <span class="toolbar-divider"></span>
       <div class="project-picker">
         <button id="project-menu" class="project-button" aria-expanded="false" aria-controls="project-popover">
           <span id="project-name">Projects</span>${icon("chevronDown")}
         </button>
         <div id="project-popover" class="popover" hidden></div>
       </div>
-      <button id="quick-open" class="quick-trigger" title="Quick Open (${quickShortcut})" aria-label="Quick Open">${icon("search")}<span>Find a file or command</span><kbd id="quick-key">${quickShortcut}</kbd></button>
     </div>
     <div class="view-switch" role="group" aria-label="Workspace view">
       <button data-view="editor" title="Source only" aria-label="Source only" aria-pressed="false">${icon("fileCode")}<span>Source</span></button>
@@ -64,32 +57,21 @@ app.innerHTML = `
   </header>
   <main class="workspace" data-view="split">
     <aside id="sidebar" class="sidebar" aria-label="Project navigation">
-      <div class="sidebar-header">
-        <div class="sidebar-views" role="group" aria-label="Sidebar view">
-          <button id="show-files" data-panel="files" type="button" title="Project files" aria-controls="files-section" aria-pressed="true">Files</button>
-          <button id="show-outline" data-panel="outline" type="button" title="Document outline" aria-controls="outline-section" aria-pressed="false">Outline</button>
-          <button id="search-project" data-panel="search" type="button" title="Search project" aria-controls="project-search-panel" aria-pressed="false">Search</button>
+      <section id="files-section" class="files-section" aria-labelledby="files-heading">
+        <div class="sidebar-header">
+          <h2 id="files-heading">Files</h2>
+          <div class="sidebar-actions">
+            <button id="new-file" class="icon-button" type="button" title="New file" aria-label="New file">${icon("plus")}</button>
+            <button id="new-folder" class="icon-button" type="button" title="New folder" aria-label="New folder">${icon("folderPlus")}</button>
+            <button id="search-project" class="icon-button" type="button" title="Search project" aria-label="Search project" aria-haspopup="dialog" aria-controls="project-search-panel">${icon("search")}</button>
+          </div>
         </div>
-        <div id="file-actions" class="sidebar-actions">
-          <button id="new-folder" class="icon-button" title="New folder" aria-label="New folder">${icon("folderPlus")}</button>
-          <button id="new-file" class="icon-button" title="New file" aria-label="New file">${icon("plus")}</button>
-        </div>
-      </div>
-      <section id="files-section" class="files-section" aria-label="Project files">
         <div id="files" class="file-list"></div>
       </section>
-      <section class="outline-section" id="outline-section" hidden>
+      <details class="outline-section" id="outline-section">
+        <summary>${icon("chevronRight")}Outline</summary>
         <nav id="outline" aria-label="Document outline"></nav>
-      </section>
-      <section id="project-search-panel" class="project-search" aria-label="Search in project" hidden>
-        <form class="search-form">
-          <input type="search" aria-label="Search project text" placeholder="Search project…" autocomplete="off" spellcheck="false" maxlength="160">
-          <button class="filter-button" type="button" data-filter="case" aria-pressed="false" title="Match case" aria-label="Match case">Aa</button>
-          <button class="filter-button" type="button" data-filter="word" aria-pressed="false" title="Whole word" aria-label="Whole word">ab</button>
-        </form>
-        <div class="search-summary" role="status"></div>
-        <div class="search-results"></div>
-      </section>
+      </details>
     </aside>
     <div class="document-panes">
     <section class="source-pane" aria-label="Source editor">
@@ -169,6 +151,23 @@ app.innerHTML = `
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="entry-menu" class="popover entry-menu" role="menu" hidden></div>
   <div id="drop-hint" class="drop-hint" hidden>${icon("upload")}<span></span></div>
+  <dialog id="project-search-panel" class="project-search" aria-labelledby="project-search-title">
+    <header class="project-search-header">
+      <h2 id="project-search-title">Search project</h2>
+      <button id="close-project-search" class="icon-button" type="button" title="Close search" aria-label="Close search">${icon("x")}</button>
+    </header>
+    <form class="search-form">
+      <label class="search-query">${icon("search")}
+        <input type="search" aria-label="Search project text" placeholder="Find text in project files…" autocomplete="off" spellcheck="false" maxlength="160" autofocus>
+      </label>
+      <div class="search-filters" role="group" aria-label="Search options">
+        <button class="filter-button" type="button" data-filter="case" aria-pressed="false">Match case</button>
+        <button class="filter-button" type="button" data-filter="word" aria-pressed="false">Whole word</button>
+      </div>
+    </form>
+    <div class="search-summary" role="status"></div>
+    <div class="search-results" role="region" aria-label="Search results"></div>
+  </dialog>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <form id="dialog-form">
       <button type="button" id="close-dialog" class="icon-button dialog-close" title="Close" aria-label="Close">${icon("x")}</button>
@@ -205,16 +204,14 @@ const form = el<HTMLFormElement>("dialog-form");
 const quick = el<HTMLDialogElement>("quick-palette");
 const quickInput = el<HTMLInputElement>("quick-input");
 const quickResults = el("quick-results");
+const projectSearchDialog = el<HTMLDialogElement>("project-search-panel");
+const outlineSection = el<HTMLDetailsElement>("outline-section");
 const popover = el("project-popover");
 const collapse = new Set<string>();
 const tabBar = el("file-tabs");
 const tabPopover = el("tabs-popover");
 const storedEditors = new Map<string, { version: string; state: EditorState; scrollTop: number }>();
 const viewButtons = [...app.querySelectorAll<HTMLButtonElement>(".view-switch button")];
-const sidebarButtons = [...app.querySelectorAll<HTMLButtonElement>(".sidebar-views button")];
-type SidebarPanel = "files" | "outline" | "search";
-let sidebarPanel: SidebarPanel = "files";
-let previousSidebarPanel: Exclude<SidebarPanel, "search"> = "files";
 let workspace: Workspace = { project: null, files: [], recent: [] };
 let view: EditorView | undefined;
 let source: Source | undefined;
@@ -279,7 +276,7 @@ const preview = new Preview(el("preview-scroll"), el("paper-stack"), (page, page
   for (const id of ["zoom-out", "fit", "zoom-in"]) el<HTMLButtonElement>(id).disabled = !pages;
   renderExport();
 });
-const searchProjectPanel = projectSearch(el("project-search-panel"), match => run(() => revealSource(match, match.length)), closeProjectSearch);
+const searchProjectPanel = projectSearch(projectSearchDialog, match => run(() => revealSource(match, match.length)));
 const editorFeatures = {
   files: () => workspace.files.map(file => file.path),
   symbols: () => symbols,
@@ -342,21 +339,9 @@ function showSidebar(show: boolean) {
 
 function renderSidebar() {
   const open = !!workspace.project && !main.classList.contains("sidebar-hidden");
-  el("toggle-sidebar").setAttribute("aria-pressed", String(open));
-  el("file-actions").hidden = sidebarPanel !== "files";
-  el("files-section").hidden = sidebarPanel !== "files";
-  el("outline-section").hidden = sidebarPanel !== "outline";
-  for (const button of sidebarButtons) {
-    button.disabled = !workspace.project;
-    button.setAttribute("aria-pressed", String(open && button.dataset.panel === sidebarPanel));
-  }
-}
-
-function showSidebarPanel(panel: Exclude<SidebarPanel, "search">) {
-  searchProjectPanel.close();
-  sidebarPanel = previousSidebarPanel = panel;
-  showSidebar(true);
-  if (panel === "files") el("files").querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+  const toggle = el<HTMLButtonElement>("toggle-sidebar");
+  toggle.disabled = !workspace.project;
+  toggle.setAttribute("aria-pressed", String(open));
 }
 
 function setFocusMode(active: boolean) {
@@ -435,7 +420,9 @@ function renderStatus() {
   setStatus("build-status", buildError ? "circleAlert" : building ? "refresh" : buildStale ? null : "check", buildMessage,
     buildError ? "error" : building ? "working" : buildStale ? "" : "good");
   renderBuildControls();
-  for (const id of ["new-file", "new-folder"]) el<HTMLButtonElement>(id).disabled = !workspace.project || applying || switching || switchingFile;
+  for (const id of ["new-file", "new-folder", "search-project"]) {
+    el<HTMLButtonElement>(id).disabled = !workspace.project || applying || switching || switchingFile;
+  }
   el<HTMLButtonElement>("find-button").disabled = !view;
   el<HTMLButtonElement>("format-button").disabled = !view || !canFormatLatex(activeFile?.path) || switching || switchingFile || applying;
   el("formatter-settings").hidden = !view || !canFormatLatex(activeFile?.path);
@@ -904,7 +891,7 @@ function renderBreadcrumbs() {
     }
     const folder = parts.slice(0, index + 1).join("/") + "/";
     crumbs.append(textButton(part, () => {
-      showSidebarPanel("files");
+      showSidebar(true);
       for (const key of collapse) if (folder.startsWith(key)) collapse.delete(key);
       renderFiles();
       [...el("files").querySelectorAll<HTMLButtonElement>("[data-folder]")].find(row => row.dataset.folder === folder)?.focus();
@@ -1001,7 +988,7 @@ function edited(update: ViewUpdate) {
       ["input.format", "undo", "redo"].some(event => transaction.isUserEvent(event)));
     if (preferences.formatWhileTyping && canFormatLatex(activeFile?.path) && !historyChange) {
       formatTimer = window.setTimeout(() => {
-        if (view === update.view && preferences.formatWhileTyping && !saveError && !dialog.open && !quick.open && !building) {
+        if (view === update.view && preferences.formatWhileTyping && !saveError && !modalOpen() && !building) {
           run(() => formatAndSave(false));
         }
       }, 800);
@@ -1262,8 +1249,7 @@ async function loadWorkspace(next: Workspace, first = false) {
   ++symbolsRevision;
   clearTimeout(symbolsTimer);
   clearTimeout(outlineTimer);
-  previousSidebarPanel = "files";
-  closeProjectSearch(false);
+  searchProjectPanel.close();
   const remembered = restoreTabs(next.project?.id);
   collapse.clear();
   clearTimeout(autoSyncTimer);
@@ -1329,20 +1315,14 @@ function openFolder() {
 
 function openProjectSearch(useSelection = true) {
   const id = workspace.project?.id;
-  if (!id) return;
-  sidebarPanel = "search";
-  showSidebar(true);
+  if (!id || modalOpen()) return;
   const selection = useSelection && view?.state.selection.main;
   const text = selection && !selection.empty ? view?.state.sliceDoc(selection.from, selection.to) : undefined;
+  closeMenu();
+  closeTabsMenu();
+  closeEntryMenu();
+  closePageJump();
   searchProjectPanel.open(id, text);
-}
-
-function closeProjectSearch(focus = true) {
-  searchProjectPanel.close();
-  sidebarPanel = previousSidebarPanel;
-  renderSidebar();
-  if (focus && main.dataset.view !== "preview" && view) view.focus();
-  else if (focus) sidebarButtons.find(button => button.dataset.panel === sidebarPanel)?.focus();
 }
 
 async function revealSource(location: SourceLocation, length = 0) {
@@ -1598,7 +1578,7 @@ function queueCompile(delay: number = preferences.compileDelay) {
   clearTimeout(autoCompileTimer);
   if (!preferences.autoCompile || !workspace.project?.main) return;
   autoCompileTimer = window.setTimeout(() => {
-    if (building || switching || switchingFile || applying || refreshing || recovering || dialog.open || quick.open) queueCompile(500);
+    if (building || switching || switchingFile || applying || refreshing || recovering || modalOpen()) queueCompile(500);
     else if (!saveError) void build(true);
   }, delay);
 }
@@ -1731,6 +1711,13 @@ function showMenu() {
   item("plus", "New project…", newProject);
   item("folderOpen", "Open folder…", openFolder);
   item("bookOpen", "Template library…", openTemplateLibrary);
+  const quickOpen = item("search", "Quick Open…", () => {
+    el("project-menu").focus();
+    openQuickPalette();
+  });
+  const quickKey = document.createElement("kbd");
+  quickKey.textContent = keyHint("quick-open");
+  quickOpen.append(quickKey);
   const project = workspace.project;
   if (project) {
     item("upload", "Import files…", () => importFiles());
@@ -1781,8 +1768,16 @@ function quickCommands(): QuickItem[] {
   commands.push(
     action("New file", "new-file", "plus"), action("Import files", "import", "upload"),
     action("Search project text", "project-search", "search"),
-    { label: "Show project files", symbol: "folder", action: () => showSidebarPanel("files") },
-    { label: "Show document outline", symbol: "list", action: () => showSidebarPanel("outline") },
+    { label: "Show project files", symbol: "folder", action: () => {
+      showSidebar(true);
+      const files = el("files");
+      (files.querySelector<HTMLElement>(".selected") ?? files.querySelector("button") ?? el("new-file")).focus();
+    } },
+    { label: "Show document outline", symbol: "list", action: () => {
+      showSidebar(true);
+      outlineSection.open = true;
+      outlineSection.querySelector("summary")?.focus();
+    } },
     action("Toggle project sidebar", "toggle-sidebar", "panelLeft"),
     action("Source view", "source-view", "fileCode"), action("Split view", "split-view", "columns2"),
     action("PDF view", "pdf-view", "filePdf"),
@@ -1914,8 +1909,10 @@ function chooseQuickItem(index: number) {
   run(item.action);
 }
 
+function modalOpen() { return dialog.open || quick.open || projectSearchDialog.open; }
+
 function openQuickPalette() {
-  if (dialog.open || quick.open) return;
+  if (modalOpen()) return;
   closeMenu();
   closeTabsMenu();
   quickInput.value = "";
@@ -1930,7 +1927,7 @@ function showDialog(options: {
   actionOnly?: boolean;
   variant?: string;
 }) {
-  if (dialog.open) return;
+  if (modalOpen()) return;
   setFocusMode(false);
   closeMenu();
   closeTabsMenu();
@@ -1954,15 +1951,15 @@ async function setPreferences(next: Preferences) {
   editorHost.style.setProperty("--code-size", next.editorSize + "px");
   editorHost.style.setProperty("--code-leading", String(next.lineHeight));
   editorHost.dataset.font = next.editorFont;
-  el("quick-key").textContent = keyHint("quick-open");
   el("formatter-settings").textContent = `${next.tabSize} spaces`;
   for (const [id, name, label] of [
-    ["build", "build", "Compile"], ["quick-open", "quick-open", "Quick Open"],
+    ["build", "build", "Compile"],
     ["settings", "settings", "Settings"], ["toggle-sidebar", "toggle-sidebar", "Toggle sidebar"],
     ["find-button", "find", "Find in file"], ["search-project", "project-search", "Search project"],
     ["reveal-pdf", "reveal-pdf", "Reveal source in PDF"], ["format-button", "format-document", "Format LaTeX"],
   ]) el(id).title = label + " (" + keyHint(name) + ")";
-  el("focus-button").title = `Focus mode · ${keyHint("focus-mode")} · Esc to exit`;
+  const focusKey = keyHint("focus-mode");
+  el("focus-button").title = next.vimMode ? `Focus mode · ${focusKey} to exit` : `Focus mode (${focusKey}) · Esc to exit`;
   configureEditor(view, next);
   view?.requestMeasure();
 }
@@ -1974,9 +1971,9 @@ async function toggleVim() {
 }
 
 async function openSettings(section?: string) {
-  if (dialog.open || quick.open) return;
+  if (modalOpen()) return;
   const { settingsView } = await import("./settings");
-  if (dialog.open || quick.open) return;
+  if (modalOpen()) return;
   const context = workspace.project;
   const settings = settingsView(preferences, {
     section, mac,
@@ -2027,7 +2024,7 @@ function findInFile() {
 }
 
 function openFindOptions(target = view) {
-  if (!target || target !== view || dialog.open) return;
+  if (!target || target !== view || modalOpen()) return;
   if (main.dataset.view === "preview") showView("split");
   if (!searchPanelOpen(target.state)) openSearchPanel(target);
   showDialog({
@@ -2043,9 +2040,9 @@ function goToLine() {
 }
 
 async function newProject(template = "") {
-  if (dialog.open || quick.open) return;
+  if (modalOpen()) return;
   const [location, templates] = await Promise.all([api.projectLocation(), api.listTemplates()]);
-  if (dialog.open || quick.open) return;
+  if (modalOpen()) return;
   const name = field("Project name", "name", { placeholder: "Untitled project", required: true, maxLength: 80 });
   showDialog({
     title: "New project", symbol: "folder", label: "Create project", description: "", variant: "project-setup",
@@ -2061,9 +2058,9 @@ async function newProject(template = "") {
 }
 
 async function openTemplateLibrary() {
-  if (dialog.open || quick.open) return;
+  if (modalOpen()) return;
   const templates = await api.listTemplates();
-  if (dialog.open || quick.open) return;
+  if (modalOpen()) return;
   showDialog({
     title: "Template library", symbol: "bookOpen", label: "Done", description: "",
     variant: "project-setup", actionOnly: true,
@@ -2156,9 +2153,9 @@ function newFile(folder = "") {
 }
 
 async function connect() {
-  if (dialog.open || quick.open) return;
+  if (modalOpen()) return;
   const location = await api.projectLocation();
-  if (dialog.open || quick.open) return;
+  if (modalOpen()) return;
   const name = field("Project name", "name", { placeholder: "My project", required: true, maxLength: 80 });
   showDialog({
     title: "Connect Overleaf", symbol: "cloud", label: "Connect project", variant: "project-setup",
@@ -2255,13 +2252,11 @@ el("cancel-dialog").addEventListener("click", () => dialog.close());
 
 el("project-menu").addEventListener("click", showMenu);
 el("open-tabs").addEventListener("click", showTabsMenu);
-el("quick-open").addEventListener("click", openQuickPalette);
 quickInput.addEventListener("input", renderQuickItems);
 quickInput.addEventListener("keydown", event => {
-  if (event.key === "Escape") {
+  if (event.key === "Escape" && !event.isComposing) {
     event.preventDefault();
     quick.close();
-    el("quick-open").focus();
     return;
   }
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -2305,11 +2300,9 @@ document.addEventListener("keydown", event => {
 });
 el("cloud-button").addEventListener("click", () => run(() => sync(true)));
 el("toggle-sidebar").addEventListener("click", () => showSidebar(main.classList.contains("sidebar-hidden")));
-for (const button of sidebarButtons) button.addEventListener("click", () => {
-  const panel = button.dataset.panel as SidebarPanel;
-  if (panel === "search") openProjectSearch(false);
-  else showSidebarPanel(panel);
-});
+el("search-project").addEventListener("click", () => openProjectSearch(false));
+outlineSection.open = localStorage.getItem("outline") === "open";
+outlineSection.addEventListener("toggle", () => localStorage.setItem("outline", outlineSection.open ? "open" : "closed"));
 el("files").addEventListener("keydown", navigateFiles);
 el("build").addEventListener("click", () => void build());
 el("compile-empty").addEventListener("click", () => run(clickPreviewAction));
@@ -2451,7 +2444,7 @@ function folderAt(target: EventTarget | null) {
 function externalDrag(event: DragEvent) { return !entryDrag && event.dataTransfer?.types.includes("Files"); }
 
 document.addEventListener("dragover", event => {
-  if (!event.dataTransfer || dialog.open || quick.open) return;
+  if (!event.dataTransfer || modalOpen()) return;
   const target = folderAt(event.target);
   if (entryDrag?.kind === "file" || entryDrag?.kind === "folder") {
     document.querySelectorAll(".drag-target").forEach(element => element.classList.remove("drag-target"));
@@ -2487,7 +2480,7 @@ document.addEventListener("drop", event => {
   const files = [...event.dataTransfer?.files ?? []];
   clearEntryDrag();
   if (external || drag) event.preventDefault();
-  if (dialog.open || quick.open) return;
+  if (modalOpen()) return;
   if (drag && target && drag.kind !== "tab" && drag.path !== target.folder &&
       !target.folder.startsWith(drag.path + "/") && directoryOf(drag.path) !== target.folder) {
     if (target.folder) collapse.delete(target.folder + "/");
@@ -2574,17 +2567,18 @@ const commandsInFocus = new Set([
 ]);
 function dispatchCommand(command: string) {
   if (command === "leave-focus-mode") return setFocusMode(false);
-  if (dialog.open || quick.open || recovering || !Object.hasOwn(commands, command)) return;
+  if (modalOpen() || recovering || !Object.hasOwn(commands, command)) return;
   if (focusMode && !commandsInFocus.has(command)) setFocusMode(false);
   run(commands[command]);
 }
 api.onCommand(dispatchCommand);
+api.onFullscreenChange(active => app.classList.toggle("fullscreen", active));
 
 window.addEventListener("online", () => {
   if (syncRetries) scheduleSync(0);
 });
 window.addEventListener("focus", () => {
-  if (!switching && !switchingFile && !applying && !recovering && !dialog.open && !quick.open) {
+  if (!switching && !switchingFile && !applying && !recovering && !modalOpen()) {
     run(refreshProject);
   }
 });
