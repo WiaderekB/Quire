@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cloudOrigin, cloudPath, isCloudId, maxCloudFileBytes, sessionCookie } from "../shared/cloud.mjs";
 import { liveDocuments } from "./live.mjs";
+import { downloadProject } from "./archive.mjs";
 import { CloudError, CloudStore } from "./store.mjs";
 
 const defaultWeb = fileURLToPath(new URL("../dist/cloud/", import.meta.url));
@@ -145,7 +146,24 @@ export function createCloudServer({ directory, publicUrl, admin, webDirectory = 
       response.setHeader("Set-Cookie", cookie(session.token, session.expires, origin(request).startsWith("https:")));
       return json(response, { account: session.account });
     }
+    if (method === "POST" && ["/api/device/start", "/api/device/poll"].includes(url.pathname)) {
+      if (request.headers.origin || request.headers["x-quire-client"] !== "desktop") {
+        throw new CloudError(403, "Start the sign-in request in Quire.");
+      }
+      if (url.pathname.endsWith("/start")) {
+        checkLoginRate(request, "device-start");
+        return json(response, store.beginDeviceSignIn(), 201);
+      }
+      return json(response, store.pollDeviceSignIn((await readJson(request)).key));
+    }
     const user = store.authenticate(identify(request));
+    if (url.pathname === "/api/device/approve" && method === "POST") {
+      if (bearer(request) || !allowedOrigin(request)) throw new CloudError(403, "Approve sign-in in your browser.");
+      checkLoginRate(request, "device-approval:" + user.id);
+      const { code, approve } = await readJson(request);
+      store.approveDeviceSignIn(user, code, approve);
+      return json(response, {});
+    }
     if (url.pathname === "/api/session") {
       if (method === "GET") return json(response, { account: store.account(user) });
       if (method === "DELETE") {
@@ -160,6 +178,18 @@ export function createCloudServer({ directory, publicUrl, admin, webDirectory = 
       await store.changePassword(user, current, password);
       live.revalidate();
       return json(response, {});
+    }
+    if (url.pathname === "/api/library" && method === "GET") return json(response, store.library(user));
+    if (url.pathname === "/api/library" && method === "PATCH") {
+      const details = await readJson(request);
+      store.libraryAction(user, details);
+      if (["trash", "restore", "rename", "purge"].includes(details.action)) {
+        for (const id of new Set(details.ids)) live.change(id);
+      }
+      return json(response, {});
+    }
+    if (url.pathname === "/api/library/folders" && method === "POST") {
+      return json(response, store.createLibraryFolder(user, await readJson(request)), 201);
     }
 
     const split = url.pathname.split("/");
@@ -193,6 +223,10 @@ export function createCloudServer({ directory, publicUrl, admin, webDirectory = 
         return json(response, {});
       }
     }
+    if (resource === "copy" && !suffix && method === "POST") {
+      return json(response, store.duplicateProject(id, user, await readJson(request)), 201);
+    }
+    if (resource === "archive" && !suffix && method === "GET") return downloadProject(response, store, id, user);
     if (resource === "members") {
       if (!suffix && method === "GET") return json(response, { members: store.members(id, user) });
       if (!suffix && method === "POST") {
@@ -237,7 +271,8 @@ export function createCloudServer({ directory, publicUrl, admin, webDirectory = 
         const entry = url.searchParams.get("entry");
         const before = url.searchParams.get("before");
         if (entry && !isCloudId(entry)) throw new CloudError(400, "Choose a valid file.");
-        return json(response, { versions: store.history(id, user, entry, before ? revision(before) : undefined) });
+        return json(response, { versions: store.history(id, user, entry, before ? revision(before) : undefined,
+          url.searchParams.get("deleted") === "1") });
       }
       if (suffix && method === "GET") {
         const { path, bytes } = store.versionBytes(id, user, revision(suffix));

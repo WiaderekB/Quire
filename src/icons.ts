@@ -39,12 +39,26 @@ import terminal from "heroicons/24/outline/command-line.svg?raw";
 import triangleAlert from "heroicons/24/outline/exclamation-triangle.svg?raw";
 import upload from "heroicons/24/outline/arrow-up-tray.svg?raw";
 import x from "heroicons/16/solid/x-mark.svg?raw";
+import clock from "heroicons/24/outline/clock.svg?raw";
+import desktop from "heroicons/24/outline/computer-desktop.svg?raw";
+import grid from "heroicons/24/outline/squares-2x2.svg?raw";
+import more from "heroicons/24/outline/ellipsis-horizontal.svg?raw";
+import pencil from "heroicons/24/outline/pencil-square.svg?raw";
+import share from "heroicons/24/outline/user-plus.svg?raw";
+import star from "heroicons/24/outline/star.svg?raw";
+import starred from "heroicons/24/solid/star.svg?raw";
+import trash from "heroicons/24/outline/trash.svg?raw";
+import users from "heroicons/24/outline/user-group.svg?raw";
+import move from "heroicons/24/outline/arrow-right-circle.svg?raw";
+import sort from "heroicons/24/outline/arrows-up-down.svg?raw";
+import logout from "heroicons/24/outline/arrow-right-start-on-rectangle.svg?raw";
 
 const icons = {
   bookOpen, check, chevronDown, chevronLeft, chevronRight, chevronUp, circleAlert, cloud, cloudCheck, columns2, crosshair,
   download, externalLink, file, fileCode, fileImage, filePdf, fileText, files, folder, folderOpen, folderPlus, format,
   gear, list, minus, panelLeft, pin, play, plus, refresh, rows2, scan, search, settings, stack,
   structure, terminal, triangleAlert, upload, x,
+  clock, desktop, grid, more, pencil, share, star, starred, trash, users, move, sort, logout,
 };
 export type Icon = keyof typeof icons;
 export const icon = (name: Icon) => icons[name].replace("<svg", '<svg focusable="false"');

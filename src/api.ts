@@ -3,7 +3,7 @@ import type { Template } from "../desktop/templates.mjs";
 import type { Heading, SourceLocation, SymbolLocation } from "../desktop/latex-symbols.mjs";
 import { defaultFormatStyle } from "../desktop/latex-format.mjs";
 import type { FormatOptions } from "../desktop/latex-format.mjs";
-import type { CloudAccount, CloudLink, CloudProject } from "../shared/cloud.mjs";
+import type { CloudAccount, CloudLink, CloudManifest, CloudProject, ProjectRole } from "../shared/cloud.mjs";
 
 export type Engine = "pdflatex" | "xelatex" | "lualatex";
 export type Project = {
@@ -12,9 +12,10 @@ export type Project = {
   root: string;
   main: string | null;
   engine: Engine;
-  cloud: { id: string; origin: string } | null;
+  cloud: { id: string; origin: string; mode?: "online"; role?: ProjectRole } | null;
+  missing?: boolean;
 };
-export type ProjectFile = { path: string; editable: boolean; stamp: string };
+export type ProjectFile = { path: string; editable: boolean; stamp: string; cloudEntry?: string };
 export type Workspace = {
   project: Project | null; files: ProjectFile[]; recent: Project[]; folders?: string[];
   preview?: Uint8Array; previewStale?: boolean; syncAvailable?: boolean; issues?: BuildIssue[];
@@ -62,6 +63,8 @@ export interface QuireApi {
   copyMcpConfig(id: string, write: boolean): Promise<void>;
   openFolder(): Promise<Workspace | null>;
   selectProject(id: string): Promise<Workspace>;
+  locateProject(id: string): Promise<Workspace | null>;
+  forgetProject(id: string): Promise<Project[]>;
   projectLocation(): Promise<string>;
   chooseProjectLocation(current: string): Promise<string | null>;
   listTemplates(): Promise<Template[]>;
@@ -71,10 +74,20 @@ export interface QuireApi {
   newProject(details: { name: string; location: string; template: string }): Promise<Workspace>;
   cloudInfo(): Promise<{ origin: string; email: string; account: CloudAccount | null }>;
   cloudSignIn(origin: string, email: string, password: string): Promise<CloudAccount>;
+  cloudBeginSignIn(origin: string): Promise<{ code: string; expires: number; interval: number }>;
+  cloudPollSignIn(): Promise<{ status: "pending"; interval: number } | { status: "approved"; account: CloudAccount } |
+    { status: "denied" | "expired" }>;
+  cloudCancelSignIn(): Promise<void>;
   cloudSignOut(): Promise<void>;
   cloudPendingLink(): Promise<CloudLink | null>;
   cloudProjects(): Promise<{ account: CloudAccount; projects: CloudProject[] }>;
-  cloudOpen(project?: string, file?: string): Promise<void>;
+  cloudProject(id: string): Promise<CloudManifest>;
+  cloudBrowse(project?: string, file?: string): Promise<void>;
+  cloudOpenOnline(id: string): Promise<Workspace>;
+  cloudLiveOpen(id: string, entry: string, channel: string): Promise<void>;
+  cloudLiveSend(channel: string, text: string): Promise<void>;
+  cloudLiveClose(channel: string): Promise<void>;
+  onCloudLive(callback: (event: { channel: string; type: "message" | "close"; text?: string }) => void): () => void;
   cloudUpload(id: string): Promise<Project>;
   cloudDownload(id: string, name: string, location: string, mirror: boolean): Promise<Workspace>;
   cloudDetach(id: string): Promise<Project>;

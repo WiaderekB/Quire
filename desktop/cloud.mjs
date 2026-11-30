@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { WebSocket } from "ws";
 import { cloudOrigin, cloudPath, isCloudId, maxCloudFileBytes } from "../shared/cloud.mjs";
 import { atomicWrite, listWorkspace, withProjectWrite } from "./files.mjs";
 
 export class CloudRequestError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message);
     this.status = status;
-    this.code = status === 401 ? "CLOUD_SIGN_IN" : status === 0 ? "CLOUD_OFFLINE" : status === 409 ? "CLOUD_CHANGED" : undefined;
+    this.code = code ?? ({ 0: "CLOUD_OFFLINE", 401: "CLOUD_SIGN_IN", 404: "CLOUD_NOT_FOUND", 409: "CLOUD_CHANGED", 410: "CLOUD_TRASHED" })[status];
   }
 }
 
@@ -28,7 +29,7 @@ export class CloudClient {
         signal: AbortSignal.timeout(25_000),
       });
     } catch {
-      throw new CloudRequestError(0, "Quire Cloud is unreachable. Your local files are available offline.");
+      throw new CloudRequestError(0, "Quire Cloud is unreachable.");
     }
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
@@ -39,12 +40,20 @@ export class CloudClient {
 
   async signIn(email, password) {
     const result = await this.json("session", "POST", { email, password }, { "X-Quire-Client": "desktop" });
-    if (typeof result.token !== "string" || !/^[\w-]{43}$/.test(result.token) || !isCloudId(result.account?.id)) {
+    return this.useSession(result);
+  }
+
+  useSession(result) {
+    if (typeof result.token !== "string" || !/^[\w-]{43}$/.test(result.token) ||
+        !isCloudId(result.account?.id) || !Number.isSafeInteger(result.expires) || result.expires <= Date.now()) {
       throw new Error("This address did not return a Quire Cloud session.");
     }
     this.token = result.token;
     return result;
   }
+
+  beginSignIn() { return this.json("device/start", "POST", {}, { "X-Quire-Client": "desktop" }); }
+  pollSignIn(key) { return this.json("device/poll", "POST", { key }, { "X-Quire-Client": "desktop" }); }
 
   json(route, method, body, headers) {
     return this.request(route, {
@@ -59,6 +68,15 @@ export class CloudClient {
     return this.request("projects/" + id);
   }
   create(name) { return this.json("projects", "POST", { name }); }
+  remember(id) { return this.json("library", "PATCH", { ids: [id], action: "open" }); }
+
+  connect(project, entry) {
+    const url = new URL("/api/live", this.origin);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.search = new URLSearchParams({ project, entry }).toString();
+    return new WebSocket(url, { origin: this.origin, headers: { Authorization: "Bearer " + this.token },
+      maxPayload: 24 * 1024 * 1024, handshakeTimeout: 10_000 });
+  }
 
   route(id, item, revision) {
     if (!isCloudId(id)) throw new Error("Choose a cloud project.");
@@ -76,6 +94,12 @@ export class CloudClient {
   remove(id, entry) {
     return this.request(this.route(id, entry, entry.revision), { method: "DELETE" });
   }
+
+  rename(id, entry, destination) {
+    return this.json(this.route(id, entry, entry.revision), "PATCH", { path: cloudPath(destination) });
+  }
+
+  version(id, entry) { return this.request("projects/" + id + "/history/" + entry.revision, {}, true); }
 }
 
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -223,6 +247,33 @@ export async function downloadCloudProject(client, manifest, root) {
     await applyRemote(root, null, entry, bytes, false);
   }
   return entries;
+}
+
+export async function refreshCloudCache(client, manifest, root, cached) {
+  const remote = cloudEntries(manifest);
+  return withProjectWrite(root, async () => {
+    for (const key of [...cached.keys()].sort((a, b) => depth(b) - depth(a))) {
+      const current = cached.get(key);
+      const next = remote.get(key);
+      if (next && next.path === current.path && next.kind === current.kind) continue;
+      await applyRemote(root, { ...current, diskPath: current.path }, null, undefined, false);
+      cached.delete(key);
+    }
+    for (const [key, entry] of [...remote].sort((a, b) => depth(a[0]) - depth(b[0]))) {
+      const current = cached.get(key);
+      if (!same(current, entry)) {
+        let bytes;
+        if (entry.kind === "file") {
+          bytes = await client.version(manifest.id, entry);
+          if (bytes.length !== entry.size || hash(bytes) !== entry.hash) {
+            throw new CloudRequestError(409, "The downloaded file does not match its cloud version.");
+          }
+        }
+        await applyRemote(root, current && { ...current, diskPath: current.path }, entry, bytes, false);
+      }
+      cached.set(key, entry);
+    }
+  });
 }
 
 export async function syncCloudMirror(client, project, filename) {

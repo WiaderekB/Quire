@@ -1,23 +1,25 @@
 import "../style.css";
 import "./cloud.css";
 import { openSearchPanel } from "@codemirror/search";
-import { Prec } from "@codemirror/state";
-import { keymap } from "@codemirror/view";
 import type { EditorView } from "@codemirror/view";
-import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import { cloudDeepLink, cloudPath, cloudProjectUrl, cloudSize, isCloudId, maxCloudFileBytes } from "../../shared/cloud.mjs";
-import type { CloudAccount, CloudEntry, CloudManifest, CloudMember, CloudProject, CloudVersion, ProjectRole } from "../../shared/cloud.mjs";
+import type { CloudAccount, CloudEntry, CloudLibrary, CloudManifest, CloudMember, CloudProject, CloudVersion, ProjectRole } from "../../shared/cloud.mjs";
 import { bibliographySymbols, latexSymbols } from "../../desktop/latex-symbols.mjs";
 import { createEditor, formatLatex, revealLine, setReadOnly } from "../editor";
 import { defaultPreferences } from "../api";
 import { field, select, value } from "../controls";
 import { icon } from "../icons";
 import type { Icon } from "../icons";
-import { LiveFile } from "./live";
+import { collaboration, LiveFile } from "./live";
 import type { Person } from "./live";
-import { button, chooseFiles, errorText, formDialog, node } from "./ui";
+import { button, chooseFiles, errorText, formDialog, iconLink, node, showCloudMenu, tool } from "./ui";
+import type { MenuItem } from "./ui";
+import { currentLibraryFolder, libraryTabs, libraryView, resetLibraryFolder } from "./library";
+import type { LibraryTab } from "./library";
+import { droppedUploads, pickedUploads } from "./uploads";
+import type { UploadBatch } from "./uploads";
 
-type Page = "projects" | "shared" | "account" | "admin";
+type Page = LibraryTab | "account" | "admin";
 type AdminUser = CloudAccount & { active: boolean };
 const root = document.querySelector<HTMLElement>("#cloud-app")!;
 const parameters = new URLSearchParams(location.search);
@@ -30,14 +32,14 @@ toast.setAttribute("role", "status");
 toast.hidden = true;
 document.body.append(toast);
 let account: CloudAccount;
-let projects: CloudProject[] = [];
 let page: Page = "projects";
+let query = "";
 let manifest: CloudManifest | undefined;
 let selected: CloudEntry | undefined;
 let editor: EditorView | undefined;
 let live: LiveFile | undefined;
 let toastTimer = 0;
-let driveRequest = 0;
+let libraryRequest = 0;
 let projectRefresh = 0;
 let drawFiles: () => void = () => {};
 let drawFileHeader: () => void = () => {};
@@ -54,11 +56,15 @@ function run(action: () => void | Promise<unknown>) {
   void Promise.resolve().then(action).catch(error => notify(errorText(error), true));
 }
 
+class CloudWebError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 async function request(route: string, options: RequestInit = {}) {
   const response = await fetch("/api/" + route, { ...options, credentials: "same-origin", redirect: "error", cache: "no-store" });
   if (!response.ok) {
     const { error } = await response.json().catch(() => ({}));
-    throw new Error(typeof error === "string" ? error : "Quire Cloud could not finish this request.");
+    throw new CloudWebError(response.status, typeof error === "string" ? error : "Quire Cloud could not finish this request.");
   }
   return response;
 }
@@ -154,7 +160,6 @@ function displayProject(link: HTMLAnchorElement, project: string, file?: string)
     window.setTimeout(() => {
       window.removeEventListener("blur", mark);
       if (!backgrounded && !document.hidden) location.assign(browser);
-      else if (!document.hidden) notify("Open in the browser from the project’s link if Quire is unavailable.");
     }, 1200);
   });
 }
@@ -164,47 +169,76 @@ async function signOut() {
   location.assign(cloudProjectUrl(location.origin));
 }
 
-function createProjectDialog() {
-  formDialog("New cloud project",
+async function putInFolder(id: string, folderId: string | null) {
+  if (folderId) await data("library", "PATCH", { ids: [id], action: "move", folderId });
+}
+
+function createProjectDialog(folderId: string | null) {
+  formDialog("New project",
     [field("Project name", "name", { required: true, maxLength: 100, placeholder: "Untitled project" })],
-    "Create project", async fields => {
+    "Create", async fields => {
       const project = await data<CloudManifest>("projects", "POST", { name: value(fields, "name") });
       await json(entryRoute(project.id, "main.tex", null), {
-        method: "PUT", body: "\\documentclass{article}\n\n\\begin{document}\n\n\\section{Introduction}\n\n\\end{document}\n",
+        method: "PUT", body: "\\documentclass{article}\n\n\\begin{document}\n\n\\end{document}\n",
       });
+      await putInFolder(project.id, folderId);
       location.assign(cloudProjectUrl(location.origin, project.id, undefined, desktop));
     });
 }
 
-async function upload(files: File[], project?: CloudManifest) {
-  const folder = files[0].webkitRelativePath.split("/")[0];
-  const target = project ?? await data<CloudManifest>("projects", "POST", { name: folder || "New project" });
-  const entries = new Map(target.entries.map(file => [file.path, file]));
-  let added = 0;
+function createFolderDialog(folderId: string | null) {
+  formDialog("New folder", [field("Name", "name", { required: true, maxLength: 100 })], "Create",
+    async fields => {
+      await data("library/folders", "POST", { name: value(fields, "name"), folderId });
+      await renderCloud(page);
+    });
+}
+
+async function upload(batch: UploadBatch, project?: CloudProject, folderId: string | null = null, prefix = "") {
   let skipped = 0;
-  for (const file of files) {
-    let path: string;
-    try { path = cloudPath(file.webkitRelativePath.split("/").slice(1).join("/") || file.name); }
-    catch { skipped++; continue; }
-    if (entries.has(path) || file.size > maxCloudFileBytes) { skipped++; continue; }
-    notify(`Uploading ${added + 1} of ${files.length}…`);
+  const entries: UploadBatch["entries"] = [];
+  for (const item of batch.entries) {
     try {
-      const created = await json<CloudEntry>(entryRoute(target.id, path, null), { method: "PUT", body: file });
-      entries.set(path, created);
-      added++;
-    } catch (error) {
-      if (project) await refreshProject();
-      else await renderDrive(page);
-      throw error;
-    }
+      if (item.file && item.file.size > maxCloudFileBytes) { skipped++; continue; }
+      entries.push({ ...item, path: cloudPath(prefix ? prefix + "/" + item.path : item.path) });
+    } catch { skipped++; }
   }
-  notify(`${added} uploaded${skipped ? ` · ${skipped} skipped` : ""}`);
-  if (project) await refreshProject();
-  else await renderDrive(page);
+  if (!entries.length && !batch.name) return;
+  if (!entries.length && skipped) throw new Error("These files exceed a size limit or use unsupported names.");
+  const target = project ? await json<CloudManifest>("projects/" + project.id) :
+    await data<CloudManifest>("projects", "POST", { name: batch.name.trim().slice(0, 100) || "Imported files" });
+  const key = (path: string) => path.toLowerCase().normalize("NFC");
+  const existing = new Map(target.entries.map(entry => [key(entry.path), entry]));
+  let added = 0;
+  notify("Uploading…");
+  try {
+    if (!project) await putInFolder(target.id, folderId);
+    for (const entry of entries) {
+      const before = existing.get(key(entry.path));
+      if (before) {
+        if (!entry.file && before.kind === "folder" && before.path === entry.path) continue;
+        skipped++;
+        continue;
+      }
+      try {
+        const created = await json<CloudEntry>(entryRoute(target.id, entry.path, null, entry.file ? "file" : "folder"),
+          { method: "PUT", body: entry.file });
+        existing.set(key(created.path), created);
+        if (entry.file) added++;
+      } catch (error) {
+        if (error instanceof CloudWebError && error.status === 409) { skipped++; continue; }
+        throw error;
+      }
+    }
+    notify(added || skipped ? added + " uploaded" + (skipped ? " · " + skipped + " skipped" : "") : "Folder uploaded");
+  } finally {
+    if (manifest?.id === project?.id && project) await refreshProject();
+    else await renderCloud(page);
+  }
 }
 
 function browseFiles(project: CloudProject) {
-  const files = node("div", "cloud-drive-files");
+  const files = node("div", "cloud-browse-files");
   files.textContent = "Loading files…";
   const { modal, error } = formDialog(project.name, [files]);
   void json<CloudManifest>("projects/" + project.id).then(current => {
@@ -225,75 +259,41 @@ function browseFiles(project: CloudProject) {
 
 function navigation() {
   const sidebar = node("aside", "cloud-navigation");
-  const items: [Page, string, Icon][] = [["projects", "Projects", "folder"], ["shared", "Shared with me", "files"],
-    ["account", "Account", "gear"]];
-  if (account.role === "superuser") items.push(["admin", "Administration", "settings"]);
-  for (const [target, label, symbol] of items) {
-    if (target === "shared" && account.role === "superuser") continue;
-    const item = button(label, () => run(() => renderDrive(target)), "cloud-nav-link", symbol);
+  const create = button("New", () => {
+    const folderId = page === "projects" ? currentLibraryFolder() : null;
+    showCloudMenu(create, [
+      { label: "New project", icon: "fileCode", action: () => createProjectDialog(folderId) },
+      { label: "New folder", icon: "folderPlus", action: () => createFolderDialog(folderId) },
+      { label: "Upload files", icon: "upload", action: () => chooseFiles(true, false, files => run(() => upload(pickedUploads(files), undefined, folderId))) },
+      { label: "Upload folder", icon: "folderOpen", action: () => chooseFiles(true, true, files => run(() => upload(pickedUploads(files), undefined, folderId))) },
+    ]);
+  }, "cloud-new", "plus");
+  create.setAttribute("aria-haspopup", "true");
+  const nav = node("nav", "cloud-nav-list");
+  nav.setAttribute("aria-label", "Quire Cloud");
+  for (const [target, label, symbol] of libraryTabs) {
+    const item = button(label, () => {
+      query = "";
+      if (target === "projects") resetLibraryFolder();
+      const url = new URL("/", location.origin);
+      if (target !== "projects") url.searchParams.set("view", target);
+      window.history.replaceState(null, "", url);
+      run(() => renderCloud(target));
+    }, "cloud-nav-link", symbol);
     if (target === page) item.setAttribute("aria-current", "page");
-    sidebar.append(item);
+    nav.append(item);
   }
   const storage = node("div", "cloud-storage");
-  storage.append(node("strong", "", "Storage"), node("small", "", storageLabel(account)));
+  storage.append(node("small", "", storageLabel(account)));
   if (account.quotaBytes !== null) {
     const progress = node("progress");
     progress.max = account.quotaBytes;
     progress.value = account.usedBytes;
     progress.setAttribute("aria-label", "Storage used");
-    storage.append(progress);
+    storage.prepend(progress);
   }
-  sidebar.append(storage);
+  sidebar.append(create, nav, storage);
   return sidebar;
-}
-
-function driveProjects(content: HTMLElement) {
-  const title = node("div", "cloud-page-head");
-  title.append(node("h1", "", page === "shared" ? "Shared with me" : "Projects"));
-  if (page === "projects") {
-    const actions = node("div", "cloud-buttons");
-    actions.append(button("Upload folder", () => chooseFiles(true, true, files => run(() => upload(files))), undefined, "upload"),
-      button("New project", createProjectDialog, "cloud-button-primary", "plus"));
-    title.append(actions);
-  }
-  const filter = node("input", "cloud-search");
-  filter.type = "search";
-  filter.placeholder = "Find a project…";
-  filter.setAttribute("aria-label", "Find a project");
-  const grid = node("div", "cloud-grid");
-  function render() {
-    const query = filter.value.trim().toLowerCase();
-    grid.replaceChildren();
-    for (const project of projects.filter(project => (page !== "shared" || project.role !== "owner") &&
-        project.name.toLowerCase().includes(query))) {
-      const tile = node("article", "cloud-tile");
-      const link = node("a", "cloud-project-link");
-      const mark = node("span", "cloud-project-icon");
-      mark.innerHTML = icon("folder");
-      link.append(mark, node("strong", "", project.name));
-      displayProject(link, project.id);
-      const updated = node("time", "", today.format(project.updatedAt));
-      updated.dateTime = new Date(project.updatedAt).toISOString();
-      const meta = node("small", "", `${project.fileCount} ${project.fileCount === 1 ? "file" : "files"} · ${project.owner.name}`);
-      const below = node("div", "cloud-tile-meta");
-      below.append(meta, updated);
-      const shortcuts = node("div", "cloud-tile-links");
-      shortcuts.append(button("Browse files", () => browseFiles(project), "cloud-browser-link"));
-      if (!desktop) {
-        const web = node("a", "cloud-browser-link", "Edit in browser");
-        web.href = cloudProjectUrl(location.origin, project.id);
-        shortcuts.append(web);
-      }
-      below.append(shortcuts);
-      tile.append(link, below);
-      grid.append(tile);
-    }
-    if (!grid.childElementCount) grid.append(node("p", "cloud-empty", query ? "No matching projects." :
-      page === "shared" ? "Projects shared with you will appear here." : "Create a project or upload a folder."));
-  }
-  filter.addEventListener("input", render);
-  content.append(title, filter, grid);
-  render();
 }
 
 function accountPage(content: HTMLElement) {
@@ -301,6 +301,11 @@ function accountPage(content: HTMLElement) {
   details.append(node("h2", "", account.name), node("p", "", account.email),
     node("p", "", storageLabel(account)));
   const actions = node("div", "cloud-buttons");
+  actions.append(button("Connect desktop", () => {
+    const url = new URL("/", location.origin);
+    url.searchParams.set("pair", "1");
+    location.assign(url);
+  }, "cloud-button-secondary", "desktop"));
   actions.append(button("Change password", () => {
     formDialog("Change password", [
       field("Current password", "current", { type: "password", required: true, maxLength: 128, autocomplete: "current-password" }),
@@ -342,7 +347,7 @@ function userForm(user?: AdminUser) {
     const password = fields.get("password");
     if (user) await data("admin/users/" + user.id, "PUT", { role, password, active: value(fields, "active") === "yes" });
     else await data("admin/users", "POST", { role, password, name: value(fields, "name"), email: value(fields, "email") });
-    await renderDrive("admin");
+    await renderCloud("admin");
   });
 }
 
@@ -367,27 +372,59 @@ async function adminPage(content: HTMLElement) {
   content.append(list);
 }
 
-async function renderDrive(next: Page) {
-  const request = ++driveRequest;
+async function renderCloud(next: Page) {
+  const requestId = ++libraryRequest;
   const [session, listing] = await Promise.all([
     json<{ account: CloudAccount }>("session"),
-    next === "projects" || next === "shared" ? json<{ projects: CloudProject[] }>("projects") : undefined,
+    next !== "account" && next !== "admin" ? json<CloudLibrary>("library") : undefined,
   ]);
-  if (request !== driveRequest) return;
+  if (requestId !== libraryRequest) return;
   account = session.account;
-  if (listing) projects = listing.projects;
   page = next;
-  const top = node("header", "cloud-top");
-  const profile = button(account.name, () => run(() => renderDrive("account")), "cloud-profile");
-  profile.prepend(node("span", "cloud-avatar", initials(account.name)));
-  top.append(wordmark(), profile);
-  const main = node("main", "cloud-drive");
-  const content = node("section", "cloud-page");
-  main.append(navigation(), content);
-  root.replaceChildren(top, main);
+  const shell = node("div", "cloud-layout");
+  const top = node("header", "cloud-library-top");
+  const searchBox = node("label", "cloud-global-search");
+  searchBox.innerHTML = icon("search");
+  const filter = node("input");
+  filter.type = "search";
+  filter.placeholder = "Search projects and folders";
+  filter.setAttribute("aria-label", "Search projects and folders");
+  filter.value = query;
+  filter.addEventListener("input", () => { query = filter.value; });
+  filter.addEventListener("keydown", event => {
+    if (event.key === "Escape" && filter.value) {
+      filter.value = "";
+      filter.dispatchEvent(new Event("input"));
+    }
+  });
+  searchBox.append(filter);
+  searchBox.hidden = !listing;
+  const profile = button("", () => {
+    const menu: MenuItem[] = [
+      { label: "Account", icon: "gear", action: () => run(() => renderCloud("account")) },
+    ];
+    if (account.role === "superuser") menu.push({ label: "Administration", icon: "settings", action: () => run(() => renderCloud("admin")) });
+    if (!desktop) menu.push({ label: "Sign out", icon: "logout", action: () => run(signOut) });
+    showCloudMenu(profile, menu);
+  }, "cloud-profile");
+  profile.title = account.name;
+  profile.setAttribute("aria-label", "Account menu");
+  profile.setAttribute("aria-haspopup", "true");
+  profile.append(node("span", "cloud-avatar", initials(account.name)));
+  top.append(wordmark(), searchBox, profile);
+  const content = node("main", "cloud-library-content");
+  shell.append(top, navigation(), content);
+  root.replaceChildren(shell);
   if (next === "account") accountPage(content);
   else if (next === "admin") await adminPage(content);
-  else driveProjects(content);
+  else if (listing) libraryView(content, filter, listing, next, {
+    data, notify,
+    open: project => { const link = node("a"); displayProject(link, project.id); link.click(); },
+    files: browseFiles,
+    share: project => run(async () => shareProject(await json<CloudManifest>("projects/" + project.id))),
+    upload: async (transfer, folderId, project) => upload(await droppedUploads(transfer, !!project), project, folderId),
+    refresh: () => renderCloud(page),
+  });
 }
 
 function downloadDraft() {
@@ -404,9 +441,7 @@ function downloadDraft() {
 async function canSwitch() {
   const current = live;
   if (!current?.dirty) return true;
-  current.flush();
-  for (let attempt = 0; current.dirty && attempt < 10; attempt++) await new Promise(resolve => setTimeout(resolve, 80));
-  return !current.dirty || window.confirm("This file still has pending edits. Leave it and discard the unsaved draft?");
+  return await current.saved(1_300) || window.confirm("This file still has pending edits. Leave it and discard the unsaved draft?");
 }
 
 function setRole(role: ProjectRole, status: HTMLElement, format: HTMLButtonElement) {
@@ -440,9 +475,10 @@ async function refreshProject() {
   if (selected) {
     const updated = fresh.entries.find(entry => entry.id === selected?.id);
     if (updated) {
+      if (updated.editable !== selected.editable && !live?.dirty) { showDocument(updated); return; }
       if (updated.path !== selected.path) window.history.replaceState(null, "", cloudProjectUrl(location.origin, id, updated.path, desktop));
       selected = updated;
-    }
+    } else if (!live?.dirty) { showDocument(fresh.entries.find(entry => entry.path === fresh.main)); return; }
   }
   drawFiles();
   drawFileHeader();
@@ -536,11 +572,11 @@ function shareProject(project: CloudManifest) {
 }
 
 function projectSettings(project: CloudManifest) {
-  const remove = button("Delete project…", () => {
+  const remove = button("Move to Trash…", () => {
     const existing = remove.closest("dialog");
     existing?.close();
-    formDialog("Delete project and its history?", [node("p", "", `“${project.name}” will be removed for everyone.`)], "Delete project", async () => {
-      if (!(await canSwitch())) return;
+    formDialog("Move project to Trash?", [node("p", "", "“" + project.name + "” can be restored with its history.")], "Move to Trash", async () => {
+      if (!(await canSwitch())) throw new Error("Save the pending edit first.");
       await json("projects/" + project.id, { method: "DELETE" });
       live?.destroy();
       live = undefined;
@@ -554,8 +590,10 @@ function projectSettings(project: CloudManifest) {
     });
 }
 
-function historyDialog(project: CloudManifest, entry?: CloudEntry) {
-  const scope = select("Show versions", "scope", entry ? [[entry.id, entry.path], ["", "All project files"]] : [["", "All project files"]], entry?.id ?? "");
+function historyDialog(project: CloudManifest, entry?: CloudEntry, removed = false) {
+  const choices: [string, string][] = [["", "All project files"], ["deleted", "Deleted files"]];
+  if (entry) choices.unshift([entry.id, entry.path]);
+  const scope = select("Show versions", "scope", choices, removed ? "deleted" : entry?.id ?? "");
   const type = scope.querySelector("select")!;
   const entries = node("div", "cloud-history-list");
   const preview = node("pre", "cloud-history-preview");
@@ -570,7 +608,8 @@ function historyDialog(project: CloudManifest, entry?: CloudEntry) {
       entries.replaceChildren(node("p", "", "Loading versions…"));
     }
     const params = new URLSearchParams();
-    if (type.value) params.set("entry", type.value);
+    if (type.value === "deleted") params.set("deleted", "1");
+    else if (type.value) params.set("entry", type.value);
     if (before) params.set("before", String(before));
     const route = `projects/${project.id}/history`;
     const { versions } = await json<{ versions: CloudVersion[] }>(route + "?" + params);
@@ -609,7 +648,7 @@ function historyDialog(project: CloudManifest, entry?: CloudEntry) {
       entries.append(row);
     }
     if (versions.length === 50) entries.append(button("Load older versions", () => render(versions.at(-1)!.id).catch(fail), "cloud-button-secondary cloud-history-more"));
-    if (!entries.childElementCount) entries.append(node("p", "", "No versions yet."));
+    if (!entries.childElementCount) entries.append(node("p", "", type.value === "deleted" ? "No deleted project files." : "No versions yet."));
   }
   function fail(reason: unknown) { error.textContent = errorText(reason); error.hidden = false; }
   type.addEventListener("change", () => { void render().catch(fail); });
@@ -626,105 +665,195 @@ async function selectFile(entry?: CloudEntry) {
 
 function workbench(project: CloudManifest) {
   manifest = project;
-  const top = node("header", "cloud-top cloud-editor-top");
-  const back = node("a", "cloud-button-secondary", "Cloud drive");
-  back.href = cloudProjectUrl(location.origin, undefined, undefined, desktop);
+  const shell = node("div", "cloud-editor-shell");
+  const top = node("header", "cloud-editor-top");
+  const leading = node("div", "cloud-editor-leading");
+  const back = iconLink("stack", "Quire Cloud", cloudProjectUrl(location.origin, undefined, undefined, desktop));
+  const filesToggle = tool("panelLeft", "Toggle files", () => {
+    sidebar.hidden = !sidebar.hidden;
+    main.classList.toggle("files-hidden", sidebar.hidden);
+    filesToggle.setAttribute("aria-expanded", String(!sidebar.hidden));
+  });
+  filesToggle.setAttribute("aria-expanded", "true");
+  filesToggle.setAttribute("aria-controls", "cloud-editor-files");
   const name = node("h1", "", project.name);
-  const actions = node("div", "cloud-buttons");
+  leading.append(back, filesToggle, name);
+  const actions = node("div", "cloud-editor-actions");
   const presence = node("div", "cloud-presence");
   presence.setAttribute("aria-label", "Active collaborators");
-  const historyButton = button("History", () => { if (manifest) historyDialog(manifest, selected); }, undefined, "list");
-  const sharing = button("Share", () => { if (manifest) shareProject(manifest); }, "cloud-button-primary", "externalLink");
-  const settings = button("Project settings", () => { if (manifest) projectSettings(manifest); }, undefined, "gear");
-  const native = node("a", "cloud-button-secondary", "Open in Quire");
+  const sharing = tool("share", "Share project", () => { if (manifest) shareProject(manifest); }, "cloud-icon-button cloud-accent-tool");
+  const native = iconLink("desktop", "Open in Quire", cloudDeepLink(location.origin, project.id));
   native.hidden = desktop;
-  actions.append(presence, historyButton, settings, native, sharing);
-  top.append(back, name, actions);
+  const projectActions = tool("more", "Project actions", () => {
+    const current = manifest;
+    if (!current) return;
+    const menu: MenuItem[] = [
+      { label: "Version history", icon: "clock", action: () => historyDialog(current) },
+      { label: "Deleted files", icon: "trash", action: () => historyDialog(current, undefined, true) },
+      { label: "Save a local copy", icon: "folderPlus", href: cloudDeepLink(location.origin, current.id, selected?.path, true) },
+      { label: "Download ZIP", icon: "download", href: "/api/projects/" + current.id + "/archive" },
+    ];
+    if (current.role === "owner") menu.push({ label: "Project settings", icon: "gear", action: () => projectSettings(current) });
+    showCloudMenu(projectActions, menu);
+  });
+  projectActions.setAttribute("aria-haspopup", "true");
+  actions.append(presence, native, sharing, projectActions);
+  top.append(leading, actions);
+
   const main = node("main", "cloud-workbench");
   const sidebar = node("aside", "cloud-files");
+  sidebar.id = "cloud-editor-files";
   const head = node("header", "cloud-files-head");
-  const newFile = button("New file", () => fileDialog("file"), "cloud-tool", "plus");
-  const folder = button("New folder", () => fileDialog("folder"), "cloud-tool", "folderPlus");
-  const importFile = button("Upload", () => chooseFiles(true, false, files => run(() => upload(files, manifest))), "cloud-tool", "upload");
-  for (const tool of [newFile, folder, importFile]) {
-    tool.title = tool.textContent.trim();
-    tool.setAttribute("aria-label", tool.title);
-    tool.replaceChildren(tool.querySelector("svg")!);
-  }
-  head.append(node("strong", "", "Files"), newFile, folder, importFile);
+  const add = tool("plus", "Add to project", () => showCloudMenu(add, [
+    { label: "New file", icon: "fileCode", action: () => fileDialog("file") },
+    { label: "New folder", icon: "folderPlus", action: () => fileDialog("folder") },
+    { label: "Upload files", icon: "upload", action: () => chooseFiles(true, false, files => run(() => upload(pickedUploads(files), manifest))) },
+    { label: "Upload folder", icon: "folderOpen", action: () => chooseFiles(true, true, files => run(() => upload(pickedUploads(files, true), manifest))) },
+  ]));
+  add.setAttribute("aria-haspopup", "true");
+  head.append(node("strong", "", "Files"), add);
   const files = node("div", "cloud-file-list");
   sidebar.append(head, files);
+
   const pane = node("section", "cloud-source");
   const bar = node("header", "cloud-source-head");
   const filename = node("strong");
-  const tools = node("div", "cloud-buttons");
-  const find = button("Find", () => { if (editor) openSearchPanel(editor); }, "cloud-tool", "search");
-  const format = button("Format", () => {
+  const tools = node("div", "cloud-editor-actions");
+  const find = tool("search", "Find in file", () => { if (editor) openSearchPanel(editor); });
+  const format = tool("format", "Format LaTeX", () => {
     if (editor && selected && manifest?.role !== "viewer") formatLatex(editor, selected.path, preferences);
-  }, "cloud-tool", "format");
-  const rename = button("Rename", () => { if (selected) renameFile(selected); }, "cloud-tool");
-  const remove = button("Remove", () => { if (selected) deleteFile(selected); }, "cloud-tool");
-  tools.append(find, format, rename, remove);
+  });
+  const more = tool("more", "File actions", () => { if (selected) showCloudMenu(more, entryMenu(selected)); });
+  more.setAttribute("aria-haspopup", "true");
+  tools.append(find, format, more);
   bar.append(filename, tools);
+
   const editorHost = node("div", "editor cloud-editor");
+  editorHost.addEventListener("keydown", event => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s" && live) {
+      event.preventDefault();
+      live.flush();
+    }
+  });
   const footer = node("footer", "cloud-editor-footer");
   const status = node("span", "cloud-live-status");
   status.setAttribute("role", "status");
-  const copy = button("Download draft", downloadDraft, "cloud-tool");
-  const retry = button("Retry", () => live?.retry(), "cloud-tool");
+  const copy = tool("download", "Download unsaved draft", downloadDraft);
+  const retry = tool("refresh", "Retry saving", () => live?.retry());
   copy.hidden = retry.hidden = true;
   const cursor = node("span", "cloud-cursor");
   footer.append(status, copy, retry, cursor);
   pane.append(bar, editorHost, footer);
   main.append(sidebar, pane);
-  root.replaceChildren(top, main);
+  shell.append(top, main);
+  root.replaceChildren(shell);
   const collapsed = new Set<string>();
+
+  function entryMenu(entry: CloudEntry): MenuItem[] {
+    const current = manifest;
+    if (!current) return [];
+    const menu: MenuItem[] = [
+      { label: "Version history", icon: "clock", action: () => historyDialog(current, entry) },
+    ];
+    if (entry.kind === "file") menu.unshift(
+      { label: "Open in Quire", icon: "desktop", href: cloudDeepLink(location.origin, current.id, entry.path) },
+      { label: "Download", icon: "download", href: "/api/" + entryRoute(current.id, entry.path) },
+    );
+    if (current.role !== "viewer") menu.push(
+      { label: "Rename or move…", icon: "pencil", action: () => renameFile(entry) },
+      { label: "Remove…", icon: "trash", action: () => deleteFile(entry), danger: true },
+    );
+    return menu;
+  }
+
+  const fileDrag = "application/x-quire-entry";
+  function dropInto(element: HTMLElement, destination = "") {
+    const accepts = (event: DragEvent) => manifest?.role !== "viewer" &&
+      (event.dataTransfer?.types.includes("Files") || event.dataTransfer?.types.includes(fileDrag));
+    element.addEventListener("dragover", event => {
+      if (!accepts(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      element.classList.add("drop-ready");
+      if (event.dataTransfer) event.dataTransfer.dropEffect = event.dataTransfer.types.includes(fileDrag) ? "move" : "copy";
+    });
+    element.addEventListener("dragleave", event => {
+      if (!(event.relatedTarget instanceof Node) || !element.contains(event.relatedTarget)) element.classList.remove("drop-ready");
+    });
+    element.addEventListener("drop", event => {
+      element.classList.remove("drop-ready");
+      const transfer = event.dataTransfer;
+      const current = manifest;
+      if (!current || !transfer || !accepts(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (transfer.types.includes(fileDrag)) {
+        const entry = current.entries.find(item => item.id === transfer.getData(fileDrag));
+        if (!entry) return;
+        run(async () => {
+          const target = cloudPath((destination ? destination + "/" : "") + entry.path.split("/").at(-1));
+          if (target === entry.path) return;
+          await data(entryRoute(current.id, entry.path, entry.revision), "PATCH", { path: target });
+          collapsed.delete(destination);
+          await refreshProject();
+        });
+      } else run(async () => {
+        const batch = await droppedUploads(transfer, true);
+        collapsed.delete(destination);
+        await upload(batch, current, null, destination);
+      });
+    });
+  }
+  dropInto(files);
 
   drawFileHeader = () => {
     const role = manifest?.role ?? "viewer";
     name.textContent = manifest?.name ?? project.name;
-    sharing.hidden = settings.hidden = role !== "owner";
-    newFile.hidden = folder.hidden = importFile.hidden = role === "viewer";
-    filename.textContent = selected?.path ?? "Source";
+    sharing.hidden = role !== "owner";
+    add.hidden = role === "viewer";
+    filename.textContent = selected?.path ?? "Editor";
     filename.title = filename.textContent;
     native.href = cloudDeepLink(location.origin, project.id, selected?.kind === "file" ? selected.path : undefined);
     find.disabled = !editor;
+    format.hidden = !selected?.editable || role === "viewer";
     format.disabled = !editor || role === "viewer";
-    rename.disabled = remove.disabled = !selected || role === "viewer";
+    more.disabled = !selected;
   };
   drawFiles = () => {
     files.replaceChildren();
     for (const entry of manifest?.entries ?? []) {
       if ([...collapsed].some(prefix => entry.path.startsWith(prefix + "/"))) continue;
       const folder = entry.kind === "folder";
-      const name = entry.path.split("/").at(-1)!;
-      const row = button(name, () => {
+      const fileName = entry.path.split("/").at(-1)!;
+      const row = button(fileName, () => {
         if (!folder) return run(() => selectFile(entry));
         if (collapsed.has(entry.path)) collapsed.delete(entry.path);
         else collapsed.add(entry.path);
         drawFiles();
-        files.querySelector<HTMLButtonElement>(`[data-entry="${entry.id}"]`)?.focus();
+        files.querySelector<HTMLButtonElement>('[data-entry="' + entry.id + '"]')?.focus();
       }, "cloud-file-row", folder ? collapsed.has(entry.path) ? "folder" : "folderOpen" : entry.editable ? "fileCode" : "file");
       row.dataset.entry = entry.id;
       row.title = entry.path;
-      row.style.paddingLeft = 9 + (entry.path.split("/").length - 1) * 13 + "px";
+      row.style.paddingLeft = 9 + Math.min(10, entry.path.split("/").length - 1) * 12 + "px";
       if (folder) {
         row.setAttribute("aria-expanded", String(!collapsed.has(entry.path)));
-        if (manifest?.role !== "viewer") row.addEventListener("contextmenu", event => {
-          event.preventDefault();
-          formDialog(entry.path, [button("Rename or move", () => {
-            document.querySelector<HTMLDialogElement>(".cloud-dialog[open]")?.close();
-            renameFile(entry);
-          }), button("Remove folder", () => {
-            document.querySelector<HTMLDialogElement>(".cloud-dialog[open]")?.close();
-            deleteFile(entry);
-          })]);
+        dropInto(row, entry.path);
+      }
+      if (manifest?.role !== "viewer") {
+        row.draggable = true;
+        row.addEventListener("dragstart", event => {
+          event.dataTransfer?.setData(fileDrag, entry.id);
+          if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
         });
       }
+      row.addEventListener("contextmenu", event => {
+        event.preventDefault();
+        showCloudMenu(row, entryMenu(entry), { x: event.clientX, y: event.clientY });
+      });
       if (selected?.id === entry.id) row.setAttribute("aria-current", "true");
       files.append(row);
     }
-    if (!files.childElementCount) files.append(node("p", "cloud-empty", "No files in this project."));
+    if (!files.childElementCount) files.append(node("p", "cloud-empty", "No files"));
   };
 
   showDocument = entry => {
@@ -781,9 +910,7 @@ function workbench(project: CloudManifest) {
             if (position && editor) revealLine(editor, position.line, position.column);
           },
           findOptions: view => { openSearchPanel(view); },
-          collaboration: [yCollab(opened.text, opened.awareness), Prec.high(keymap.of([
-            ...yUndoManagerKeymap, { key: "Mod-s", run() { opened.flush(); return true; } },
-          ]))],
+          collaboration: collaboration(opened),
         });
         drawFileHeader();
         setRole(role, status, format);
@@ -816,11 +943,57 @@ window.addEventListener("beforeunload", event => {
   }
 });
 
+function deviceApproval() {
+  const code = parameters.get("pair") ?? "";
+  const prefilled = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(code) ? code : "";
+  const screen = node("main", "cloud-login");
+  const form = node("form", "cloud-login-card");
+  const input = field("Code in Quire", "code", {
+    value: prefilled, required: true, minLength: 8, maxLength: 9, autocomplete: "off", spellcheck: false, readOnly: !!prefilled,
+  });
+  input.querySelector("input")!.classList.add("cloud-browser-code");
+  const status = node("p", "cloud-pair-status", "Match the code shown in Quire before approving.");
+  status.setAttribute("role", "status");
+  const actions = node("div", "cloud-buttons");
+  const decline = button("Decline", () => { void decide(false); });
+  const approve = node("button", "cloud-button-primary", "Approve");
+  approve.type = "submit";
+  actions.append(decline, approve);
+  form.append(wordmark(), node("h1", "", "Connect Quire"), node("p", "cloud-pair-account", account.name), input, status, actions);
+  screen.append(form);
+  root.replaceChildren(screen);
+  form.addEventListener("submit", event => { event.preventDefault(); void decide(true); });
+  async function decide(allowed: boolean) {
+    if (approve.disabled || !form.reportValidity()) return;
+    approve.disabled = decline.disabled = true;
+    status.classList.remove("cloud-error");
+    try {
+      await data("device/approve", "POST", { code: value(new FormData(form), "code"), approve: allowed });
+      window.history.replaceState(null, "", cloudProjectUrl(location.origin));
+      form.replaceChildren(wordmark(), node("h1", "", allowed ? "Desktop connected" : "Sign-in declined"),
+        node("p", "", allowed ? "Return to Quire to continue." : "You can close this page."));
+    } catch (reason) {
+      status.textContent = errorText(reason);
+      status.classList.add("cloud-error");
+      approve.disabled = decline.disabled = false;
+    }
+  }
+}
+
 async function start() {
+  if (parameters.has("pair")) { deviceApproval(); return; }
   const id = parameters.get("project");
-  if (!isCloudId(id)) return renderDrive("projects");
-  try { workbench(await json<CloudManifest>("projects/" + id)); } catch (error) {
-    await renderDrive("projects");
+  if (!isCloudId(id)) {
+    const folder = parameters.get("folder");
+    if (isCloudId(folder)) resetLibraryFolder(folder);
+    const view = libraryTabs.find(([key]) => key === parameters.get("view"))?.[0] ?? "projects";
+    return renderCloud(view);
+  }
+  try {
+    workbench(await json<CloudManifest>("projects/" + id));
+    void data("library", "PATCH", { ids: [id], action: "open" }).catch(() => {});
+  } catch (error) {
+    await renderCloud(error instanceof CloudWebError && error.status === 410 ? "trash" : "projects");
     notify(errorText(error), true);
   }
 }
@@ -828,4 +1001,7 @@ async function start() {
 json<{ account: CloudAccount }>("session").then(async result => {
   account = result.account;
   await start();
-}).catch(() => login(desktop ? "Use your Quire Cloud account to access this workspace." : ""));
+}).catch(error => {
+  if (error instanceof CloudWebError && error.status === 401) login();
+  else login(errorText(error));
+});

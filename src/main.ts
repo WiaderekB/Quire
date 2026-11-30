@@ -10,7 +10,7 @@ import { closeSearchPanel, gotoLine, openSearchPanel, searchPanelOpen } from "@c
 import type { EditorState } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { api, defaultPreferences } from "./api";
-import type { BuildIssue, Engine, ImportedFiles, Preferences, ProjectFile, ProjectSymbols, Source, Workspace } from "./api";
+import type { BuildIssue, Engine, ImportedFiles, Preferences, Project, ProjectFile, ProjectSymbols, Source, Workspace } from "./api";
 import { canFormatLatex, configureEditor, createEditor, editorHandlesEscape, formatLatex, prepareEditor, revealLine, setReadOnly, showDiagnostics } from "./editor";
 import { icon, iconButton } from "./icons";
 import type { Icon } from "./icons";
@@ -24,7 +24,9 @@ import type { Heading, SourceLocation } from "../desktop/latex-symbols.mjs";
 import { displayShortcut, resolveShortcut } from "../desktop/shortcuts.mjs";
 import { texText } from "../desktop/templates.mjs";
 import { cloudSize } from "../shared/cloud.mjs";
-import type { CloudLink, CloudProject } from "../shared/cloud.mjs";
+import type { CloudLink, CloudProject, ProjectRole } from "../shared/cloud.mjs";
+import { collaboration, LiveFile } from "./cloud/live";
+import type { LiveConnect } from "./cloud/live";
 
 const mac = api.platform === "darwin";
 const shortcut = mac ? "⌘↵" : "Ctrl+↵";
@@ -218,6 +220,9 @@ let workspace: Workspace = { project: null, files: [], recent: [] };
 let view: EditorView | undefined;
 let source: Source | undefined;
 let activeFile: ProjectFile | undefined;
+let liveFile: LiveFile | undefined;
+let liveRole: ProjectRole | undefined;
+let desktopReady = false;
 let saveTimer: number | undefined;
 let formatTimer: number | undefined;
 let formatStatusTimer: number | undefined;
@@ -407,9 +412,11 @@ function setStatus(id: string, symbol: Icon | null, text: string, tone = "") {
 
 function renderStatus() {
   app.classList.toggle("no-project", !workspace.project);
+  const online = workspace.project?.cloud?.mode === "online";
+  const readOnly = liveRole === "viewer" || workspace.project?.cloud?.role === "viewer";
   const syncing = !!syncingProject && syncingProject === workspace.project?.id;
   setStatus("save-status", saveError ? "circleAlert" : savePending ? "refresh" : "check",
-    !workspace.project ? "" : saveError ? "Save failed" : savePending ? "Saving…" : "Saved locally",
+    !workspace.project || online ? "" : saveError ? "Save failed" : savePending ? "Saving…" : "Saved locally",
     saveError ? "error" : savePending ? "working" : "good");
   el("save-status").title = saveError;
   el("recover-save").hidden = !saveError;
@@ -423,15 +430,15 @@ function renderStatus() {
     buildError ? "error" : building ? "working" : buildStale ? "" : "good");
   renderBuildControls();
   for (const id of ["new-file", "new-folder", "search-project"]) {
-    el<HTMLButtonElement>(id).disabled = !workspace.project || applying || switching || switchingFile;
+    el<HTMLButtonElement>(id).disabled = !workspace.project || applying || switching || switchingFile || readOnly && id !== "search-project";
   }
   el<HTMLButtonElement>("find-button").disabled = !view;
-  el<HTMLButtonElement>("format-button").disabled = !view || !canFormatLatex(activeFile?.path) || switching || switchingFile || applying;
+  el<HTMLButtonElement>("format-button").disabled = !view || readOnly || !canFormatLatex(activeFile?.path) || switching || switchingFile || applying;
   el("formatter-settings").hidden = !view || !canFormatLatex(activeFile?.path);
   el<HTMLButtonElement>("focus-button").disabled = !view;
   el<HTMLButtonElement>("reveal-pdf").disabled = !view || !workspace.project?.main || building || applying;
   renderSidebar();
-  el<HTMLButtonElement>("insert-block").disabled = !view || !/\.(tex|ltx)$/i.test(activeFile?.path ?? "") || applying;
+  el<HTMLButtonElement>("insert-block").disabled = !view || readOnly || !/\.(tex|ltx)$/i.test(activeFile?.path ?? "") || applying;
   el<HTMLButtonElement>("cloud-button").disabled = switching;
   renderExport();
 }
@@ -521,7 +528,7 @@ function tabKey(id: string, file: string) {
 }
 
 function rememberEditor() {
-  if (!workspace.project || !activeFile || !view || !source) return;
+  if (!workspace.project || !activeFile || !view || !source || liveFile) return;
   storedEditors.set(tabKey(workspace.project.id, activeFile.path), {
     version: source.version, state: view.state, scrollTop: view.scrollDOM.scrollTop,
   });
@@ -968,15 +975,20 @@ function renderCursor() {
 
 function edited(update: ViewUpdate) {
   if (update.docChanged) {
-    savePending = true;
+    if (!liveFile) savePending = true;
     clearTimeout(outlineTimer);
     outlineTimer = window.setTimeout(() => { renderOutline(); renderCursor(); }, 110);
-    clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => { void flush().catch(() => {}); }, 300);
+    if (!liveFile) {
+      clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => { void flush().catch(() => {}); }, 300);
+    } else if (liveFile.applyingRemote) {
+      queueSync(240);
+      queueCompile();
+    }
     clearTimeout(formatTimer);
     const historyChange = update.transactions.some(transaction =>
       ["input.format", "undo", "redo"].some(event => transaction.isUserEvent(event)));
-    if (preferences.formatWhileTyping && canFormatLatex(activeFile?.path) && !historyChange) {
+    if (preferences.formatWhileTyping && canFormatLatex(activeFile?.path) && !historyChange && !liveFile?.applyingRemote) {
       formatTimer = window.setTimeout(() => {
         if (view === update.view && preferences.formatWhileTyping && !saveError && !modalOpen() && !building) {
           run(() => formatAndSave(false));
@@ -1005,6 +1017,10 @@ async function flush() {
   while (saveInProgress) await saveInProgress;
   const project = workspace.project;
   const file = activeFile;
+  if (liveFile) {
+    if (!await liveFile.saved()) throw new Error(saveError || "Cloud edits are waiting to be saved.");
+    return;
+  }
   if (!project || !file || !source || !view) return;
   const text = view.state.sliceDoc();
   if (text === source.text) {
@@ -1068,7 +1084,7 @@ async function flushForNavigation() {
     await flush();
   } catch (error) {
     const { project } = workspace;
-    if (!project || !activeFile || !source || !view || recovering) throw error;
+    if (!project || !activeFile || (!source && !liveFile) || !view || recovering) throw error;
     const file = activeFile;
     const previous = source;
     const readOnly = view.state.readOnly;
@@ -1077,10 +1093,19 @@ async function flushForNavigation() {
     renderStatus();
     try {
       if (!await api.recoverSource(project.id, file.path, view.state.sliceDoc(), message(error))) throw saveCancelled;
-      source = await api.read(project.id, file.path).catch(() => previous);
+      if (liveFile) {
+        view.destroy();
+        view = undefined;
+        destroyLiveEditor();
+        saveError = "";
+        savePending = false;
+        editorPlaceholder("cloud", "Reconnect file", "", textButton("Reconnect", () => run(() => openFile(file, { reload: true }))));
+        return;
+      }
+      source = await api.read(project.id, file.path).catch(() => previous!);
       storedEditors.delete(tabKey(project.id, file.path));
       view.destroy();
-      view = createEditor(editorHost, file.path, source.text, edited, preferences, editorFeatures);
+      view = createEditor(editorHost, file.path, source!.text, edited, preferences, editorFeatures);
       showDiagnostics(view, file.path, buildIssues);
       saveError = "";
       savePending = false;
@@ -1140,12 +1165,18 @@ function projectWelcome() {
   heading.textContent = "Recent projects";
   recent.append(heading);
   for (const project of workspace.recent.slice(0, 4)) {
-    const entry = textButton("", () => run(() => changeProject(() => api.selectProject(project.id))), "popover-item");
-    entry.innerHTML = icon(project.cloud ? "cloud" : "folder");
+    const entry = textButton("", () => run(() => openRecentProject(project)), "popover-item");
+    entry.innerHTML = icon(project.missing ? "circleAlert" : project.cloud ? "cloud" : "folder");
     const name = document.createElement("span");
     name.className = "recent-name";
     name.textContent = project.name;
     entry.append(name);
+    if (project.missing) {
+      const unavailable = document.createElement("small");
+      unavailable.className = "recent-unavailable";
+      unavailable.textContent = "Folder unavailable";
+      entry.append(unavailable);
+    }
     entry.title = project.root;
     recent.append(entry);
   }
@@ -1161,6 +1192,78 @@ function textButton(label: string, callback: () => void, kind = "secondary-butto
   return button;
 }
 
+function destroyLiveEditor() {
+  liveFile?.destroy();
+  liveFile = undefined;
+  liveRole = undefined;
+}
+
+function openLiveEditor(project: Project, file: ProjectFile, focus: boolean) {
+  const connect: LiveConnect = (_id, entry, handlers) => {
+    const channel = crypto.randomUUID();
+    const unsubscribe = api.onCloudLive(event => {
+      if (event.channel !== channel) return;
+      if (event.type === "message" && event.text) handlers.message(event.text);
+      else if (event.type === "close") { unsubscribe(); handlers.close(); }
+    });
+    void api.cloudLiveOpen(project.id, entry, channel).catch(error => {
+      const code = typeof error === "object" && error && "code" in error ? error.code : "";
+      if (code === "CLOUD_SIGN_IN" || code === "CLOUD_TRASHED" || code === "CLOUD_NOT_FOUND") {
+        handlers.message(JSON.stringify({ type: "error", status: 401, message: message(error) }));
+      } else { unsubscribe(); handlers.close(); }
+    });
+    return {
+      send: text => { void api.cloudLiveSend(channel, text); },
+      close() { unsubscribe(); void api.cloudLiveClose(channel); },
+    };
+  };
+  editorPlaceholder("cloud", "Connecting to Quire Cloud…", "");
+  const opened = new LiveFile(project.cloud!.id, file.cloudEntry!, {
+    ready(role) {
+      if (liveFile !== opened) return;
+      liveRole = role;
+      el("editor-empty").hidden = true;
+      view = createEditor(editorHost, activeFile?.path ?? file.path, opened.text.toString(), edited, preferences,
+        { ...editorFeatures, collaboration: collaboration(opened) });
+      setReadOnly(view, liveRole === "viewer" || applying || switching || switchingFile);
+      showDiagnostics(view, activeFile?.path ?? file.path, buildIssues);
+      if (focus && !modalOpen()) view.focus();
+      renderOutline();
+      renderCursor();
+      renderStatus();
+    },
+    role(role) {
+      if (liveFile !== opened) return;
+      liveRole = role;
+      setReadOnly(view, role === "viewer" || switching || applying || switchingFile || recovering);
+      renderStatus();
+    },
+    status(label, error) {
+      if (liveFile !== opened) return;
+      const previouslyPending = savePending;
+      savePending = opened.dirty;
+      saveError = error ? label : "";
+      syncMessage = label;
+      syncError = !!error;
+      if (error && !view) {
+        editorPlaceholder("circleAlert", "Couldn’t open this file", label, textButton("Retry", () => opened.retry()));
+      }
+      if (previouslyPending && !savePending && !error) {
+        queueSync(200);
+        queueCompile();
+      }
+      renderStatus();
+    },
+    people(active) {
+      const projectTitle = el("project-name");
+      const people = [...new Set(active.map(person => person.name))];
+      projectTitle.title = people.length ? "Editing now: " + people.join(", ") : "";
+    },
+    project: () => queueSync(240),
+  }, connect);
+  liveFile = opened;
+}
+
 async function openFile(file?: ProjectFile, { reload = false, focus = true } = {}) {
   if (switchingFile || recovering || (applying && !reload)) return;
   if (!reload && file && view && file.path === activeFile?.path) {
@@ -1169,6 +1272,10 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
     return;
   }
   const project = workspace.project;
+  if (reload && liveFile && file?.cloudEntry === activeFile?.cloudEntry && file?.path === activeFile?.path) {
+    activeFile = file;
+    return;
+  }
   switchingFile = true;
   clearTimeout(formatTimer);
   setReadOnly(view, true);
@@ -1176,12 +1283,13 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
     if (reload) await flush();
     else await flushForNavigation();
     let loaded: Source | undefined;
-    if (project && file?.editable) loaded = await api.read(project.id, file.path);
-    if (reload && file?.path === activeFile?.path && loaded?.version === source?.version && view) return;
-    if (!loaded) setFocusMode(false);
+    if (project && file?.editable && project.cloud?.mode !== "online") loaded = await api.read(project.id, file.path);
+    if (project?.cloud?.mode !== "online" && reload && file?.path === activeFile?.path && loaded?.version === source?.version && view) return;
+    if (!loaded && !file?.cloudEntry) setFocusMode(false);
     if (view && searchPanelOpen(view.state)) closeSearchPanel(view);
     rememberEditor();
     view?.destroy();
+    destroyLiveEditor();
     setStatus("format-status", null, "");
     view = undefined;
     source = loaded;
@@ -1193,7 +1301,10 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
       if (!reload) for (const folder of collapse) if (file.path.startsWith(folder)) collapse.delete(folder);
       if (!tabs.includes(file.path)) tabs.push(file.path);
       recentTabs = [file.path, ...recentTabs.filter(path => path !== file.path)].slice(0, 16);
-      if (loaded) {
+      if (file.editable && file.cloudEntry && project.cloud?.mode === "online") {
+        if (focus && !focusMode && main.dataset.view === "preview") showView("split");
+        openLiveEditor(project, file, focus);
+      } else if (loaded) {
         if (focus && !focusMode && main.dataset.view === "preview") showView("split");
         const previous = storedEditors.get(tabKey(project.id, file.path));
         const restored = previous?.version === loaded.version ? previous : undefined;
@@ -1203,8 +1314,9 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
         view.scrollDOM.scrollTop = restored?.scrollTop ?? 0;
         if (focus) view.focus();
       } else {
-        editorPlaceholder(fileSymbol(file.path), fileName(file.path), "Open this file with another app from the project folder.",
-          textButton("Show file", () => run(() => api.reveal(project.id, file.path))));
+        const online = project.cloud?.mode === "online";
+        editorPlaceholder(fileSymbol(file.path), fileName(file.path), online ? "" : "Open this file with another app from the project folder.",
+          textButton(online ? "Download file" : "Show file", () => run(() => api.reveal(project.id, file.path))));
       }
     } else if (project && workspace.files.length) {
       editorPlaceholder("fileCode", "No file open", "Choose a file from the sidebar.");
@@ -1216,7 +1328,7 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
     }
     persistTabs();
   } finally {
-    setReadOnly(view, applying);
+    setReadOnly(view, applying || liveRole === "viewer");
     switchingFile = false;
     renderFiles();
     renderTabs();
@@ -1227,11 +1339,12 @@ async function openFile(file?: ProjectFile, { reload = false, focus = true } = {
   }
 }
 
-async function loadWorkspace(next: Workspace, first = false) {
+async function loadWorkspace(next: Workspace, first = false, openPath?: string) {
   setFocusMode(false);
   if (view && searchPanelOpen(view.state)) closeSearchPanel(view);
   rememberEditor();
   view?.destroy();
+  destroyLiveEditor();
   view = undefined;
   source = undefined;
   activeFile = undefined;
@@ -1249,8 +1362,9 @@ async function loadWorkspace(next: Workspace, first = false) {
   clearTimeout(formatTimer);
   setStatus("format-status", null, "");
   el("project-name").textContent = next.project?.name ?? "Projects";
+  el("project-name").title = "";
   document.title = next.project ? `${next.project.name} — Quire` : "Quire";
-  syncMessage = next.project?.cloud ? "Waiting for cloud sync" : "";
+  syncMessage = next.project?.cloud?.mode === "online" ? "Connected to Quire Cloud" : next.project?.cloud ? "Waiting for cloud sync" : "";
   syncError = false;
   syncRetries = 0;
   previousSyncConflict = "";
@@ -1263,7 +1377,7 @@ async function loadWorkspace(next: Workspace, first = false) {
   el("build-log").hidden = true;
   renderBuildIssues();
   renderStatus();
-  const initial = next.files.find(file => file.path === remembered) ??
+  const initial = next.files.find(file => file.path === openPath) ?? next.files.find(file => file.path === remembered) ??
     next.files.find(file => file.path === next.project?.main) ?? next.files.find(file => file.editable);
   const results = await Promise.allSettled([openFile(initial, { reload: true, focus: !first && !dialog.open }), showPdf(next.preview)]);
   for (const result of results) if (result.status === "rejected") notify(message(result.reason), true);
@@ -1282,7 +1396,7 @@ async function showPdf(bytes?: Uint8Array, keepViewport = false) {
   }
 }
 
-async function changeProject(action: () => Promise<Workspace | null>) {
+async function changeProject(action: () => Promise<Workspace | null>, openPath?: string) {
   if (switching || switchingFile || applying || building || recovering) {
     throw new Error("Wait for the current project operation to finish.");
   }
@@ -1293,10 +1407,10 @@ async function changeProject(action: () => Promise<Workspace | null>) {
   try {
     await flushForNavigation();
     const next = await action();
-    if (next) await loadWorkspace(next);
+    if (next) await loadWorkspace(next, false, openPath);
   } finally {
     switching = false;
-    setReadOnly(view, false);
+    setReadOnly(view, liveRole === "viewer");
     renderStatus();
   }
 }
@@ -1484,18 +1598,24 @@ async function refreshProject(incoming = false) {
     const fresh = await api.refresh(project.id);
     if (workspace.project?.id !== project.id || switching || switchingFile || recovering || (!incoming && applying)) return;
     const changed = fresh.files.length !== files.length || fresh.files.some((file, index) =>
-      file.path !== files[index].path || file.stamp !== files[index].stamp);
+      file.path !== files[index].path || file.stamp !== files[index].stamp ||
+      file.cloudEntry !== files[index].cloudEntry || file.editable !== files[index].editable);
     const folders = workspace.folders ?? [];
     const folderChange = (fresh.folders ?? []).length !== folders.length ||
       fresh.folders?.some((folder, index) => folder !== folders[index]);
     const mainChanged = project.main !== fresh.project?.main;
-    if (!changed && !folderChange && !mainChanged) return;
+    const projectChanged = project.name !== fresh.project?.name || project.cloud?.role !== fresh.project?.cloud?.role;
+    if (!changed && !folderChange && !mainChanged && !projectChanged) return;
     if (incoming || mainChanged || (preview.hasDocument ? fresh.previewStale : changed)) {
       invalidatePreview();
       queueCompile();
     }
     if (changed && !incoming) queueSync();
     await applyFileChanges(fresh);
+    if (fresh.project) {
+      el("project-name").textContent = fresh.project.name;
+      document.title = fresh.project.name + " — Quire";
+    }
   } finally {
     refreshing = false;
     renderStatus();
@@ -1510,6 +1630,27 @@ async function sync(manual: boolean) {
     return;
   }
   clearTimeout(autoSyncTimer);
+  if (project.cloud.mode === "online") {
+    try {
+      if (manual) {
+        liveFile?.retry();
+        await flush();
+      }
+      await refreshProject(true);
+      if (!liveFile) syncMessage = project.cloud.role === "viewer" ? "View only" : "Connected to Quire Cloud";
+      syncRetries = 0;
+      if (!saveError) syncError = false;
+    } catch (error) {
+      syncError = true;
+      syncMessage = message(error);
+      syncRetries++;
+      if (manual) notify(syncMessage, true);
+    } finally {
+      renderStatus();
+      if (workspace.project?.id === project.id) scheduleSync(syncRetries ? 10_000 : 5_000);
+    }
+    return;
+  }
   syncingProject = project.id;
   syncError = false;
   syncMessage = "Syncing with Quire Cloud…";
@@ -1706,15 +1847,19 @@ function showMenu() {
   quickOpen.append(quickKey);
   const project = workspace.project;
   if (project) {
-    item("upload", "Import files…", () => importFiles());
-    item("folder", "New folder…", () => newFolder());
-    item("folder", "Show project folder", () => api.reveal(project.id));
+    if (project.cloud?.role !== "viewer") {
+      item("upload", "Import files…", () => importFiles());
+      item("folder", "New folder…", () => newFolder());
+    }
+    if (project.cloud?.mode !== "online") item("folder", "Show project folder", () => api.reveal(project.id));
   }
   item("cloud", "Quire Cloud…", openCloud);
   if (project?.cloud) {
-    item("externalLink", "Open live editor", () => api.cloudOpen(project.cloud?.id, activeFile?.path));
+    const cloud = project.cloud;
+    item("externalLink", "Open in browser", () => api.cloudBrowse(cloud.id, activeFile?.path));
     item("refresh", "Sync now", () => sync(true));
-    item("settings", "Stop syncing this folder…", detachCloudFolder);
+    if (cloud.mode === "online") item("download", "Save a local copy…", async () => downloadCloud(await api.cloudProject(cloud.id), activeFile?.path));
+    else item("settings", "Stop syncing this folder…", detachCloudFolder);
   } else if (project) {
     item("upload", "Add this folder to Cloud…", addFolderToCloud);
   }
@@ -1724,8 +1869,8 @@ function showMenu() {
     section.textContent = "Recent projects";
     popover.append(section);
     for (const recent of workspace.recent.slice(0, 8)) {
-      const button = item(recent.cloud ? "cloud" : "folder", recent.name,
-        () => project?.id === recent.id ? el("project-menu").focus() : changeProject(() => api.selectProject(recent.id)));
+      const button = item(recent.missing ? "circleAlert" : recent.cloud ? "cloud" : "folder", recent.name,
+        () => project?.id === recent.id && !recent.missing ? el("project-menu").focus() : openRecentProject(recent));
       button.title = recent.root;
       if (project?.id === recent.id) {
         button.classList.add("current-project");
@@ -1844,7 +1989,7 @@ function renderQuickItems() {
   const projects: QuickItem[] = workspace.recent.map(project => ({
     label: project.name, symbol: project.cloud ? "cloud" : "folder",
     detail: project.id === workspace.project?.id ? "Current project" : project.cloud ? "Synced folder" : undefined,
-    action: () => project.id === workspace.project?.id ? undefined : changeProject(() => api.selectProject(project.id)),
+    action: () => project.id === workspace.project?.id && !project.missing ? undefined : openRecentProject(project),
   }));
   const outline: QuickItem[] = outlineEntries.map(heading => ({
     label: heading.title, detail: heading.path + ":" + heading.line, symbol: "list", action: () => revealSource(heading),
@@ -2142,15 +2287,88 @@ function newFile(folder = "") {
   });
 }
 
+function afterCloudDialog(action: () => void | Promise<unknown>) {
+  return () => {
+    dialog.close();
+    run(action);
+  };
+}
+
 function cloudSignIn(
   info: Awaited<ReturnType<typeof api.cloudInfo>>,
   link: CloudLink | null = null,
   next: () => Promise<void> = openCloud,
 ) {
+  if (modalOpen()) return;
+  const origin = field("Server", "origin", {
+    type: "url", value: link?.origin ?? info.origin, readOnly: !!link, placeholder: "https://quire.example.com",
+    required: true, spellcheck: false, maxLength: 2048,
+  });
+  const done = async () => {
+    queueSync(700);
+    if (link) await openCloudLink(link);
+    else await next();
+  };
+  const password = textButton("Use email and password", afterCloudDialog(() => passwordSignIn(
+    { ...info, origin: origin.querySelector("input")!.value.trim() }, link, done,
+  )), "text-button");
+  showDialog({
+    title: "Sign in to Quire Cloud", symbol: "cloud", label: "Continue in browser",
+    description: link ? new URL(link.origin).host : "",
+    fields: [origin, password],
+    submit: async data => {
+      const grant = await api.cloudBeginSignIn(value(data, "origin"));
+      dialog.addEventListener("close", () => waitForCloudSignIn(grant, done), { once: true });
+    },
+  });
+}
+
+function waitForCloudSignIn(grant: Awaited<ReturnType<typeof api.cloudBeginSignIn>>, done: () => Promise<void>) {
+  const code = document.createElement("output");
+  code.className = "cloud-pair-code";
+  code.textContent = grant.code;
+  const note = document.createElement("p");
+  note.textContent = "Match this code in your browser and approve sign-in.";
+  note.setAttribute("role", "status");
+  let timer = 0;
+  let complete = false;
+  showDialog({
+    title: "Confirm in your browser", symbol: "cloud", label: "Cancel", description: "",
+    fields: [code, note], actionOnly: true, submit: async () => {},
+  });
+  dialog.addEventListener("close", () => {
+    clearTimeout(timer);
+    if (!complete) void api.cloudCancelSignIn();
+  }, { once: true });
+  async function poll() {
+    if (!dialog.open || Date.now() >= grant.expires) {
+      note.textContent = "Code expired. Start sign-in again.";
+      return;
+    }
+    try {
+      const result = await api.cloudPollSignIn();
+      if (!dialog.open) return;
+      if (result.status === "approved") {
+        complete = true;
+        dialog.close();
+        await done();
+      } else if (result.status === "pending") timer = window.setTimeout(poll, Math.max(750, result.interval));
+      else note.textContent = result.status === "denied" ? "Sign-in declined." : "Code expired. Start sign-in again.";
+    } catch (error) {
+      if (!dialog.open) { notify(message(error), true); return; }
+      note.textContent = message(error);
+      timer = window.setTimeout(poll, grant.interval);
+    }
+  }
+  timer = window.setTimeout(poll, grant.interval);
+}
+
+function passwordSignIn(
+  info: Awaited<ReturnType<typeof api.cloudInfo>>, link: CloudLink | null, done: () => Promise<void>,
+) {
   showDialog({
     title: "Sign in to Quire Cloud", symbol: "cloud", label: "Sign in",
-    description: link ? `Sign in to ${new URL(link.origin).host} to open this project.` :
-      "Enter the address of your team’s Quire Cloud and use the same account as in your browser.",
+    description: link ? new URL(link.origin).host : "",
     fields: [
       field("Server", "origin", {
         type: "url", value: link?.origin ?? info.origin, readOnly: !!link, placeholder: "https://quire.example.com",
@@ -2162,28 +2380,24 @@ function cloudSignIn(
     ],
     submit: async data => {
       await api.cloudSignIn(value(data, "origin"), value(data, "email"), String(data.get("password") ?? ""));
-      queueSync(700);
-      if (link) await api.cloudOpen(link.project, link.file);
-      else dialog.addEventListener("close", () => run(next), { once: true });
+      dialog.addEventListener("close", () => run(done), { once: true });
     },
   });
 }
 
 async function openCloud() {
   if (modalOpen()) return;
-  const [info, link] = await Promise.all([api.cloudInfo(), api.cloudPendingLink()]);
+  const info = await api.cloudInfo();
   if (modalOpen()) return;
-  if (!info.account || link) return cloudSignIn(info, link);
+  if (!info.account) return cloudSignIn(info);
   const actions = document.createElement("div");
   actions.className = "cloud-hub-actions";
-  const afterClosing = (action: () => void | Promise<unknown>) => () => {
-    dialog.close();
-    run(action);
-  };
+  const afterClosing = afterCloudDialog;
   actions.append(
-    textButton("Open Cloud drive", afterClosing(() => api.cloudOpen()), "primary-button"),
+    textButton("Open Quire Cloud in browser", afterClosing(() => api.cloudBrowse()), "primary-button"),
     textButton(workspace.project ? "Add this folder" : "Choose local folder…", afterClosing(addFolderToCloud)),
     textButton("Sign out", afterClosing(async () => {
+      await flushForNavigation();
       await api.cloudSignOut();
       syncMessage = workspace.project?.cloud ? "Sign in to sync this folder" : "";
       renderStatus();
@@ -2220,11 +2434,11 @@ async function openCloud() {
         const details = document.createElement("div");
         details.append(title, meta);
         row.append(details,
-          textButton("Open online", afterClosing(() => api.cloudOpen(project.id))),
+          textButton("Open in editor", afterClosing(() => changeProject(() => api.cloudOpenOnline(project.id)))),
           textButton("Local copy…", afterClosing(() => downloadCloud(project))));
         list.append(row);
       }
-      if (!list.childElementCount) list.textContent = search ? "No matching projects." : "Create a project in Cloud drive or add a local folder.";
+      if (!list.childElementCount) list.textContent = search ? "No matching projects." : "Create a project in Quire Cloud or add a local folder.";
     };
     render();
     query.addEventListener("input", render);
@@ -2236,7 +2450,59 @@ async function openCloud() {
   }
 }
 
-async function downloadCloud(project: CloudProject) {
+async function openCloudLink(link: CloudLink) {
+  const info = await api.cloudInfo();
+  if (!info.account || info.origin !== link.origin) return cloudSignIn(info, link);
+  let project;
+  try { project = await api.cloudProject(link.project); }
+  catch (error) {
+    if (typeof error === "object" && error && "code" in error && error.code === "CLOUD_SIGN_IN") return cloudSignIn(info, link);
+    throw error;
+  }
+  if (link.copy) return downloadCloud(project, link.file);
+  const actions = document.createElement("div");
+  actions.className = "cloud-open-actions";
+  actions.append(textButton("Save a local copy…", afterCloudDialog(() => downloadCloud(project, link.file))));
+  showDialog({
+    title: project.name, description: "", symbol: "cloud", label: project.role === "viewer" ? "View in editor" : "Edit on server",
+    fields: [actions], submit: () => changeProject(() => api.cloudOpenOnline(project.id), link.file),
+  });
+}
+
+async function processCloudLink() {
+  if (!desktopReady || modalOpen() || switching || dialogBusy) return;
+  const link = await api.cloudPendingLink();
+  if (link) await openCloudLink(link);
+}
+
+async function openRecentProject(project: Project) {
+  if (!project.missing) {
+    try { await changeProject(() => api.selectProject(project.id)); return; }
+    catch (error) {
+      if (!(typeof error === "object" && error && "code" in error && error.code === "PROJECT_FOLDER_MISSING")) throw error;
+    }
+  }
+  const actions = document.createElement("div");
+  actions.className = "cloud-open-actions";
+  const cloud = project.cloud;
+  if (cloud) actions.append(
+    textButton("Open from Quire Cloud", afterCloudDialog(() => openCloudLink({ origin: cloud.origin, project: cloud.id })), "primary-button"),
+    textButton("Download a new copy…", afterCloudDialog(() => openCloudLink({ origin: cloud.origin, project: cloud.id, copy: true }))),
+  );
+  actions.append(
+    textButton("Locate folder…", afterCloudDialog(() => changeProject(() => api.locateProject(project.id)))),
+    textButton("Remove from recents", afterCloudDialog(async () => {
+      workspace.recent = await api.forgetProject(project.id);
+      if (!workspace.project) projectWelcome();
+    }), "text-button"),
+  );
+  showDialog({
+    title: "Project folder unavailable", description: project.root, symbol: "folder", label: "Done", actionOnly: true,
+    fields: [actions], submit: async () => {},
+  });
+}
+
+async function downloadCloud(project: CloudProject, openPath?: string) {
   const location = await api.projectLocation();
   if (modalOpen()) return;
   const defaultName = project.name.replace(/[\\/:<>|?*".]+/g, " ").trim().slice(0, 80) || "Cloud project";
@@ -2245,8 +2511,8 @@ async function downloadCloud(project: CloudProject) {
     [["mirror", "Keep this folder in sync"], ["copy", "Download a copy"]];
   showDialog({
     title: "Save a local copy", symbol: "download", label: "Download", description: project.name, variant: "project-setup",
-    fields: [name, projectLocationField(location, name.querySelector("input")!), select("Local copy", "mode", modes, modes[0][0])],
-    submit: data => changeProject(() => api.cloudDownload(project.id, value(data, "name"), value(data, "location"), value(data, "mode") === "mirror")),
+    fields: [name, projectLocationField(location, name.querySelector("input")!), select("Local copy", "mode", modes, "copy")],
+    submit: data => changeProject(() => api.cloudDownload(project.id, value(data, "name"), value(data, "location"), value(data, "mode") === "mirror"), openPath),
   });
 }
 
@@ -2341,6 +2607,7 @@ dialog.addEventListener("close", () => {
   settingsCleanup = undefined;
   const secret = form.querySelector<HTMLInputElement>("input[type=password]");
   if (secret) secret.value = "";
+  run(processCloudLink);
 });
 dialog.addEventListener("cancel", event => { if (dialogBusy) event.preventDefault(); });
 el("close-dialog").addEventListener("click", () => dialog.close());
@@ -2656,12 +2923,13 @@ const commands: Record<string, () => void | Promise<unknown>> = {
   "source-view": () => showView("editor"), "split-view": () => showView("split"), "pdf-view": () => showView("preview"),
   "toggle-sidebar": () => showSidebar(main.classList.contains("sidebar-hidden")),
   "pdf-fit": () => preview.fit(), "reveal-pdf": () => revealPdf(), issues: toggleBuildPanel,
-  export: exportPdf, cloud: openCloud, "cloud-link": openCloud, sync: () => sync(true),
+  export: exportPdf, cloud: openCloud, sync: () => sync(true),
 };
 const commandsInFocus = new Set([
   "focus-mode", "save", "format-document", "build", "sync", "close-tab", "save-close-tab", "reopen-tab", "next-tab", "previous-tab",
 ]);
 function dispatchCommand(command: string) {
+  if (command === "cloud-link") return run(processCloudLink);
   if (command === "leave-focus-mode") return setFocusMode(false);
   if (modalOpen() || recovering || !Object.hasOwn(commands, command)) return;
   if (focusMode && !commandsInFocus.has(command)) setFocusMode(false);
@@ -2686,4 +2954,6 @@ run(async () => {
   const { preferences, ...workspace } = await api.start();
   await setPreferences(preferences);
   await loadWorkspace(workspace, true);
+  desktopReady = true;
+  await processCloudLink();
 });

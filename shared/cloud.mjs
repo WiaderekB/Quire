@@ -59,11 +59,12 @@ export function cloudProjectUrl(origin, project, file, desktop = false) {
   return url.href;
 }
 
-export function cloudDeepLink(origin, project, file) {
+export function cloudDeepLink(origin, project, file, copy = false) {
   const url = new URL(cloudScheme + "://open");
   url.searchParams.set("server", origin);
   url.searchParams.set("project", project);
   if (file) url.searchParams.set("file", file);
+  if (copy) url.searchParams.set("copy", "1");
   return url.href;
 }
 
@@ -76,7 +77,8 @@ export function parseCloudDeepLink(input) {
     const project = url.searchParams.get("project");
     if (!isCloudId(project)) return null;
     const file = url.searchParams.get("file");
-    return { origin: cloudOrigin(url.searchParams.get("server")), project, file: file ? cloudPath(file) : undefined };
+    return { origin: cloudOrigin(url.searchParams.get("server")), project, file: file ? cloudPath(file) : undefined,
+      ...(url.searchParams.get("copy") === "1" && { copy: true }) };
   } catch {
     return null;
   }

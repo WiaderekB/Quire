@@ -31,11 +31,17 @@ Owners share projects by adding an existing account's email with **Can edit** or
 
 ## Open projects
 
-In the desktop app, choose **Cloud** and sign in using the server address. **Open online** opens the collaborative editor in a Quire window. **Local copy** downloads a project to a folder you choose and can keep it synced. Optional local-only projects use the same file workflow as before.
+In Quire, open **Quire Cloud**, enter the server address and choose **Continue in browser**. Match the short code in your browser and approve the connection. The code expires after five minutes. You can also sign in with your email and password in Quire.
 
-On the web, open a project from Cloud drive. Quire attempts to hand the project or file to the installed desktop app. If the browser keeps the tab active, it opens the web editor. **Edit in browser** opens it directly. Preferences for link handling are under **Account**. Linux desktop environments need Quire registered as the handler for `x-scheme-handler/quire-cloud`. [Electron deep links](https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app)
+**Open in Quire** takes a project or file from the browser to the desktop app. Choose **Edit on server** to use the full editor with live collaboration, your editor settings, LaTeX compilation and PDF preview. Quire prepares a temporary working directory for compilation and saves source changes to the server. **Save a local copy** lets you choose a folder and optionally keep it synced. **Open in browser** uses the web editor. **Account** controls which app opens ordinary project links. Linux desktop environments need Quire registered as the handler for `x-scheme-handler/quire-cloud`. [Electron deep links](https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app)
 
-The online editor in Quire and the browser uses the same source editor and supports simultaneous writing, named cursors, and remote selections. **History** contains saved file revisions, moves, and removals, with an author and timestamp. Restoring a version creates a new revision. Compile and preview document PDFs in the local desktop workspace. [Yjs editor bindings](https://docs.yjs.dev/ecosystem/editor-bindings/codemirror)
+An unavailable folder in **Recent projects** offers to locate the folder again or remove the shortcut. For a linked project, you can also open the server version or download a new copy.
+
+## Organize and recover projects
+
+Use **New** to create a project or collection folder, or upload files or a folder. Drop items onto a folder to move them. Drop files from your computer onto a project to upload them. Select multiple items with checkboxes, Shift or Command/Ctrl. The action menu offers renaming, starring, moving, copying, sharing, and ZIP downloads. **Shared**, **Recent**, and **Starred** are shortcuts to your projects. Collection folders and stars belong to your account.
+
+**Trash** lets you restore projects with their files and versions. Trashing a project suspends access for its collaborators until it is restored. In the editor, **Version history** records changes, moves, and removals. Use **Deleted files** to find and restore a removed file. The web and desktop editors support simultaneous writing with named cursors and selections. [Yjs editor bindings](https://docs.yjs.dev/ecosystem/editor-bindings/codemirror)
 
 While Quire is running, synced folders receive updates and upload locally saved changes. The mirror includes visible project files and folders, plus `.gitignore` and `.latexmkrc`. Generated build output, other hidden files, symlinks, and oversized files stay local. Projects from the previous connectivity implementation remain usable as local folders. Use **Add this folder to Cloud…** to upload a folder you want to sync.
 

@@ -1,6 +1,9 @@
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 import { createEncoder, toUint8Array, writeVarString, writeVarUint } from "lib0/encoding";
+import { Prec } from "@codemirror/state";
+import { keymap } from "@codemirror/view";
+import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import type { ProjectRole } from "../../shared/cloud.mjs";
 
 export type Person = { id: string; name: string; path: string; color: string };
@@ -21,6 +24,10 @@ type Message =
   | { type: "saved"; sequence: number }
   | { type: "rejected"; sequence: number; status: number; message: string }
   | { type: "error"; status: number; message: string };
+type Transport = { send: (text: string) => void; close: () => void };
+export type LiveConnect = (project: string, entry: string, handlers: {
+  message: (text: string) => void; close: () => void;
+}) => Transport;
 
 const incoming = Symbol("cloud update");
 const bytes = (base64: string) => Uint8Array.from(atob(base64), char => char.charCodeAt(0));
@@ -33,13 +40,30 @@ function encode(update: Uint8Array) {
   return btoa(binary);
 }
 
+const browserConnect: LiveConnect = (project, entry, handlers) => {
+  const url = new URL("/api/live", location.origin);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  url.search = new URLSearchParams({ project, entry }).toString();
+  const socket = new WebSocket(url);
+  socket.addEventListener("message", event => handlers.message(event.data as string));
+  socket.addEventListener("close", handlers.close);
+  return {
+    send(text) { if (socket.readyState === WebSocket.OPEN) socket.send(text); },
+    close() { socket.close(); },
+  };
+};
+
+export function collaboration(file: LiveFile) {
+  return [yCollab(file.text, file.awareness), Prec.high(keymap.of(yUndoManagerKeymap))];
+}
+
 export class LiveFile {
   readonly doc = new Y.Doc();
   readonly text = this.doc.getText("source");
   readonly awareness = new Awareness(this.doc);
   private queued: Uint8Array[] = [];
   private flight?: { sequence: number; update: Uint8Array };
-  private socket?: WebSocket;
+  private socket?: Transport;
   private timer = 0;
   private attempts = 0;
   private sequence = 0;
@@ -48,8 +72,10 @@ export class LiveFile {
   private stopped = false;
   private rejected = false;
   private unavailable = false;
+  applyingRemote = false;
 
-  constructor(private readonly project: string, private readonly entry: string, private readonly events: Events) {
+  constructor(private readonly project: string, private readonly entry: string, private readonly events: Events,
+    private readonly transport: LiveConnect = browserConnect) {
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       if (origin === incoming) return;
       this.queued.push(update);
@@ -69,7 +95,7 @@ export class LiveFile {
   get dirty() { return !!(this.flight || this.queued.length); }
 
   private send(data: object) {
-    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(data));
+    this.socket?.send(JSON.stringify(data));
   }
 
   private sendCursor() {
@@ -86,6 +112,15 @@ export class LiveFile {
     this.send({ type: "update", sequence: this.sequence, update: encode(update) });
   }
 
+  async saved(timeout = 5_000) {
+    this.flush();
+    const until = Date.now() + timeout;
+    while (this.dirty && !this.stopped && !this.rejected && !this.unavailable && Date.now() < until) {
+      await new Promise(resolve => window.setTimeout(resolve, 75));
+    }
+    return !this.dirty;
+  }
+
   retry() {
     this.rejected = false;
     if (this.unavailable) {
@@ -99,20 +134,15 @@ export class LiveFile {
 
   private connect() {
     if (this.stopped || this.unavailable) return;
-    const url = new URL("/api/live", location.origin);
-    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    url.searchParams.set("project", this.project);
-    url.searchParams.set("entry", this.entry);
-    const socket = this.socket = new WebSocket(url);
-    socket.addEventListener("message", event => {
+    const message = (text: string) => {
       if (socket !== this.socket || this.stopped) return;
-      try { this.receive(JSON.parse(event.data as string) as Message); }
+      try { this.receive(JSON.parse(text) as Message); }
       catch {
         this.events.status("Live editing was interrupted. Reconnecting…", true);
         socket.close();
       }
-    });
-    socket.addEventListener("close", () => {
+    };
+    const close = () => {
       if (socket !== this.socket || this.stopped) return;
       this.online = false;
       if (this.flight) this.queued.unshift(this.flight.update);
@@ -126,13 +156,20 @@ export class LiveFile {
         this.timer = 0;
         this.connect();
       }, Math.min(900 * 2 ** this.attempts++, 15_000));
-    });
+    };
+    const socket = this.socket = this.transport(this.project, this.entry, { message, close });
+  }
+
+  private apply(update: string) {
+    this.applyingRemote = true;
+    try { Y.applyUpdate(this.doc, bytes(update), incoming); }
+    finally { this.applyingRemote = false; }
   }
 
   private receive(message: Message) {
     switch (message.type) {
       case "ready": {
-        Y.applyUpdate(this.doc, bytes(message.update), incoming);
+        this.apply(message.update);
         this.online = true;
         this.attempts = 0;
         if (!this.opened) {
@@ -145,7 +182,7 @@ export class LiveFile {
         break;
       }
       case "role": this.events.role(message.role); break;
-      case "update": Y.applyUpdate(this.doc, bytes(message.update), incoming); break;
+      case "update": this.apply(message.update); break;
       case "presence": {
         const state = createEncoder();
         writeVarUint(state, 1);
@@ -174,6 +211,7 @@ export class LiveFile {
         break;
       case "error":
         this.unavailable = true;
+        this.online = false;
         this.events.role("viewer");
         this.events.status(message.message, true);
         this.socket?.close();

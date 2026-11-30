@@ -1,6 +1,7 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, shell } from "electron";
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { atomicWrite, createSource, listFiles, listWorkspace, projectPath, readSource, saveSource, withProjectWrite } from "./files.mjs";
@@ -12,8 +13,8 @@ import { resolveShortcut, validateShortcuts } from "./shortcuts.mjs";
 import { importTemplates, listTemplates, projectTemplate, removeTemplate } from "./template-library.mjs";
 import { isEditorFont } from "./editor-fonts.mjs";
 import { blankLineStyles, braceStyles, defaultFormatStyle, indentWidths } from "./latex-format.mjs";
-import { cloudPath, cloudProjectUrl, cloudScheme, isCloudId, parseCloudDeepLink, sessionCookie } from "../shared/cloud.mjs";
-import { CloudClient, CloudRequestError, downloadCloudProject, syncCloudMirror, writeCloudBaseline } from "./cloud.mjs";
+import { cloudPath, cloudProjectUrl, cloudScheme, isCloudId, maxCloudFileBytes, parseCloudDeepLink } from "../shared/cloud.mjs";
+import { CloudClient, CloudRequestError, downloadCloudProject, refreshCloudCache, syncCloudMirror, writeCloudBaseline } from "./cloud.mjs";
 
 const appRoot = fileURLToPath(new URL("../", import.meta.url));
 const example = path.join(appRoot, "example");
@@ -37,11 +38,13 @@ const cloudWrites = new Map();
 const previews = new Map();
 const symbolIndexes = new Map();
 const projectLocations = new Set();
+const onlineProjects = new Map();
+const liveSockets = new Map();
+let activeWorkspaceId;
 let cloudClient;
-let cloudWindow;
 let pendingCloudLink;
+let deviceSignIn;
 let syncingInactive = false;
-const cloudPartition = "memory:quire-cloud";
 
 app.setName("Quire");
 if (!app.isPackaged && process.env.QUIRE_DATA_DIR) app.setPath("userData", path.resolve(process.env.QUIRE_DATA_DIR));
@@ -67,18 +70,31 @@ function serialize(id, callback) {
 }
 
 function getProject(id) {
-  const project = state.projects.find(entry => entry.id === id);
+  const project = onlineProjects.get(id) ?? state.projects.find(entry => entry.id === id);
   if (!project) throw new Error("Open a project first.");
   return project;
 }
 
 function publicProject(project) {
-  const { cloud, ...publicData } = project;
-  return { ...publicData, cloud: cloud ? { id: cloud.id, origin: cloud.origin } : null };
+  const { id, name, main, engine, cloud } = project;
+  return { id, name, main, engine, root: project.cache ? "" : project.root, cloud: cloud ? {
+    id: cloud.id, origin: cloud.origin,
+    ...(project.cache && { mode: "online", role: project.manifest.role }),
+  } : null };
 }
 
-function recentProjects() {
-  return state.projects.map(publicProject);
+async function projectFolderMissing(root) {
+  try { return !(await stat(root)).isDirectory(); }
+  catch (error) {
+    if (["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ESTALE"].includes(error.code)) return true;
+    throw error;
+  }
+}
+
+async function recentProjects() {
+  return Promise.all(state.projects.map(async project => ({
+    ...publicProject(project), missing: await projectFolderMissing(project.root),
+  })));
 }
 
 function preferences() {
@@ -160,10 +176,19 @@ function currentPreview(project, preview, files) {
     preview.files.every((file, index) => file.path === files[index].path && file.stamp === files[index].stamp);
 }
 
-function describeWorkspace(project, { files, folders }, includePreview = true) {
+async function describeWorkspace(project, { files, folders }, includePreview = true) {
   const preview = previews.get(project.id);
+  let sources = files;
+  if (project.cache) {
+    const stamps = new Map(files.map(file => [file.path, file.stamp]));
+    sources = project.manifest.entries.filter(entry => entry.kind === "file").map(entry => ({
+      path: entry.path, editable: entry.editable, cloudEntry: entry.id,
+      stamp: stamps.get(entry.path) ?? "cloud:" + entry.revision,
+    })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+  }
   return {
-    project: publicProject(project), files, folders, recent: recentProjects(), preview: includePreview ? preview?.bytes : undefined,
+    project: publicProject(project),
+    files: sources, folders, recent: await recentProjects(), preview: includePreview ? preview?.bytes : undefined,
     previewStale: !!preview && !currentPreview(project, preview, files),
     syncAvailable: !!preview?.mapping,
     issues: includePreview ? preview?.issues : undefined,
@@ -171,8 +196,13 @@ function describeWorkspace(project, { files, folders }, includePreview = true) {
 }
 
 async function activate(project, location) {
+  if (!project.cache && await projectFolderMissing(project.root)) {
+    throw new CloudRequestError(404, "The local project folder is unavailable.", "PROJECT_FOLDER_MISSING");
+  }
   const entries = await listWorkspace(project.root);
   checkMainDocument(project, entries.files);
+  activeWorkspaceId = project.id;
+  if (project.cache) return describeWorkspace(project, entries);
   if (location) state.projectLocation = location;
   state.active = project.id;
   state.projects = [project, ...state.projects.filter(entry => entry.id !== project.id)];
@@ -201,6 +231,28 @@ async function openProjectFolder(directory) {
 }
 
 async function addProjectFiles(project, folder, paths) {
+  if (project.cache) return serialize(project.id, async () => {
+    const client = requireCloud(project);
+    const added = [];
+    const skipped = [];
+    let error;
+    for (const source of paths) {
+      try {
+        const info = await lstat(source);
+        const relative = cloudPath(folder ? folder + "/" + path.basename(source) : path.basename(source));
+        if (!info.isFile() || info.size > maxCloudFileBytes) {
+          skipped.push(path.basename(source));
+          continue;
+        }
+        await client.put(project.cloud.id, { path: relative, kind: "file" }, null, await readFile(source));
+        added.push(relative);
+      } catch (reason) {
+        if (reason.status === 409 || reason.status === 400 || reason.code === "ENOENT") skipped.push(path.basename(source));
+        else { error = reason.message; break; }
+      }
+    }
+    return { workspace: await refreshOnlineProject(project), added, skipped, error };
+  });
   return serialize(project.id, () => withProjectWrite(project.root, async () => {
     const result = await importProjectFiles(project.root, folder, paths);
     return { ...result, workspace: await activate(project) };
@@ -273,7 +325,7 @@ async function syncInactiveProjects() {
   syncingInactive = true;
   try {
     for (const project of state.projects) {
-      if (!project.cloud || (window && project.id === state.active) || projectWrites.has(project.id)) continue;
+      if (!project.cloud || (window && project.id === activeWorkspaceId) || projectWrites.has(project.id)) continue;
       try { await syncMirror(project); } catch { /* The active folder reports sync errors when opened. */ }
     }
   } finally {
@@ -281,40 +333,58 @@ async function syncInactiveProjects() {
   }
 }
 
-async function startCloudWindow(project, file) {
-  const client = requireCloud();
-  if (project !== undefined && !isCloudId(project)) throw new Error("Choose a cloud project.");
-  if (file !== undefined) file = cloudPath(file);
-  const href = cloudProjectUrl(client.origin, project, file, true);
-  const partition = session.fromPartition(cloudPartition);
-  partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  partition.setPermissionCheckHandler(() => false);
-  await partition.cookies.set({
-    url: client.origin, name: sessionCookie, value: client.token, path: "/",
-    httpOnly: true, secure: client.origin.startsWith("https:"), sameSite: "strict",
-  });
-  if (!cloudWindow || cloudWindow.isDestroyed()) {
-    cloudWindow = new BrowserWindow({
-      title: "Quire Cloud", width: 1240, height: 840, minWidth: 720, minHeight: 560,
-      backgroundColor: windowBackground(),
-      webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false },
-    });
-    cloudWindow.setAutoHideMenuBar(true);
-    cloudWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    const safeNavigation = (event, url) => {
-      try {
-        if (new URL(event.url ?? url).origin === cloudClient?.origin) return;
-      } catch { /* Block unknown targets. */ }
-      event.preventDefault();
-    };
-    cloudWindow.webContents.on("will-navigate", safeNavigation);
-    cloudWindow.webContents.on("will-redirect", safeNavigation);
-    cloudWindow.on("closed", () => { cloudWindow = undefined; });
+async function refreshOnlineProject(project) {
+  const client = requireCloud(project);
+  const manifest = await client.project(project.cloud.id);
+  await refreshCloudCache(client, manifest, project.root, project.cache);
+  project.manifest = manifest;
+  project.name = manifest.name;
+  const files = await listWorkspace(project.root);
+  checkMainDocument(project, files.files);
+  return describeWorkspace(project, files, false);
+}
+
+function onlineEntry(project, relative) {
+  const entry = project.manifest.entries.find(item => item.path === relative);
+  if (!entry) throw new CloudRequestError(404, "This item is no longer available in Quire Cloud.");
+  return entry;
+}
+
+function closeCloudSocket(id) {
+  const socket = liveSockets.get(id);
+  liveSockets.delete(id);
+  socket?.close();
+}
+
+function closeCloudSockets() {
+  for (const [channel, socket] of liveSockets) {
+    window?.webContents.send("quire:cloud-live", { channel, type: "message",
+      text: JSON.stringify({ type: "error", status: 401, message: "The Quire Cloud session changed. Reopen the project to continue." }) });
+    closeCloudSocket(channel);
+    if (socket.readyState === 0) socket.terminate();
   }
-  if (cloudWindow.isMinimized()) cloudWindow.restore();
-  cloudWindow.show();
-  cloudWindow.focus();
-  await cloudWindow.loadURL(href);
+}
+
+async function useCloudSession(next, result, current = () => true) {
+  const { account, expires } = next.useSession(result);
+  const configuration = { origin: next.origin, profile: account, expires };
+  try {
+    if (await safeStorage.isAsyncEncryptionAvailable() &&
+        (isMac || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()))) {
+      configuration.encryptedToken = (await safeStorage.encryptStringAsync(next.token)).toString("base64");
+    }
+  } catch { /* Keep this session in memory when its keyring is unavailable. */ }
+  if (!current()) {
+    void next.request("session", { method: "DELETE" }).catch(() => {});
+    throw new Error("This sign-in was cancelled.");
+  }
+  const previous = cloudClient;
+  cloudClient = next;
+  state.cloudAccount = configuration;
+  closeCloudSockets();
+  await saveState();
+  if (previous) void previous.request("session", { method: "DELETE" }).catch(() => {});
+  return account;
 }
 
 function receiveCloudLink(input) {
@@ -327,14 +397,10 @@ function receiveCloudLink(input) {
 function deliverCloudLink() {
   const link = pendingCloudLink;
   if (!link) return;
-  if (cloudClient?.origin === link.origin && state.cloudAccount?.expires > Date.now()) {
-    pendingCloudLink = undefined;
-    void startCloudWindow(link.project, link.file).catch(error => {
-      dialog.showErrorBox("Quire Cloud", error.message);
-    });
-  } else if (!window) {
+  if (!window) {
     createWindow();
   } else if (!window.webContents.isLoadingMainFrame()) {
+    if (window.isMinimized()) window.restore();
     window.show();
     window.focus();
     window.webContents.send("quire:command", "cloud-link");
@@ -362,28 +428,55 @@ const actions = {
     if (typeof email !== "string" || email.length > 254 || typeof password !== "string" || password.length > 128) {
       throw new Error("Enter your Quire Cloud email and password.");
     }
+    deviceSignIn = undefined;
     const next = new CloudClient(origin);
-    const { account, expires } = await next.signIn(email, password);
-    const configuration = { origin: next.origin, profile: account, expires };
-    try {
-      if (await safeStorage.isAsyncEncryptionAvailable() &&
-          (isMac || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()))) {
-        configuration.encryptedToken = (await safeStorage.encryptStringAsync(next.token)).toString("base64");
-      }
-    } catch { /* The session can still be used while Quire is open. */ }
-    const previous = cloudClient;
-    cloudClient = next;
-    state.cloudAccount = configuration;
-    await saveState();
-    cloudWindow?.close();
-    if (previous) {
-      await session.fromPartition(cloudPartition).cookies.remove(previous.origin, sessionCookie);
-      void previous.request("session", { method: "DELETE" }).catch(() => {});
-    }
-    deliverCloudLink();
-    return account;
+    return useCloudSession(next, await next.signIn(email, password));
   },
+  async cloudBeginSignIn(origin) {
+    const client = new CloudClient(origin);
+    const request = { client };
+    deviceSignIn = request;
+    try {
+      const grant = await client.beginSignIn();
+      if (!/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(grant.code) || !/^[\w-]{43}$/.test(grant.key) ||
+          !Number.isSafeInteger(grant.interval) || grant.interval < 1_000 || !Number.isSafeInteger(grant.expires) ||
+          grant.expires <= Date.now()) throw new Error("This address did not return a Quire sign-in request.");
+      if (deviceSignIn !== request) throw new Error("This sign-in was cancelled.");
+      Object.assign(request, grant);
+      const url = new URL("/", client.origin);
+      url.searchParams.set("pair", grant.code);
+      await shell.openExternal(url.href);
+      return { code: grant.code, expires: grant.expires, interval: grant.interval };
+    } catch (error) {
+      if (deviceSignIn === request) deviceSignIn = undefined;
+      throw error;
+    }
+  },
+  async cloudPollSignIn() {
+    const current = deviceSignIn;
+    if (!current?.key) return { status: "expired" };
+    const result = await current.client.pollSignIn(current.key);
+    if (current !== deviceSignIn) {
+      if (result.status === "approved") {
+        current.client.useSession(result);
+        void current.client.request("session", { method: "DELETE" }).catch(() => {});
+      }
+      return { status: "expired" };
+    }
+    if (result.status === "pending") return { status: "pending", interval: result.interval };
+    try {
+      if (result.status === "approved") {
+        const account = await useCloudSession(current.client, result, () => current === deviceSignIn);
+        return { status: "approved", account };
+      }
+      return { status: result.status === "denied" ? "denied" : "expired" };
+    } finally {
+      if (deviceSignIn === current) deviceSignIn = undefined;
+    }
+  },
+  cloudCancelSignIn() { deviceSignIn = undefined; },
   async cloudSignOut() {
+    deviceSignIn = undefined;
     const previous = cloudClient;
     cloudClient = undefined;
     if (state.cloudAccount) {
@@ -391,11 +484,8 @@ const actions = {
       state.cloudAccount.expires = 0;
       await saveState();
     }
-    cloudWindow?.close();
-    if (previous) {
-      await session.fromPartition(cloudPartition).cookies.remove(previous.origin, sessionCookie);
-      void previous.request("session", { method: "DELETE" }).catch(() => {});
-    }
+    closeCloudSockets();
+    if (previous) void previous.request("session", { method: "DELETE" }).catch(() => {});
   },
   cloudPendingLink() {
     const link = pendingCloudLink;
@@ -407,7 +497,71 @@ const actions = {
     const [account, projects] = await Promise.all([client.account(), client.projects()]);
     return { account, projects };
   },
-  cloudOpen: startCloudWindow,
+  cloudProject(id) { return requireCloud().project(id); },
+  async cloudBrowse(project, file) {
+    if (project !== undefined && !isCloudId(project)) throw new Error("Choose a cloud project.");
+    if (file !== undefined) file = cloudPath(file);
+    await shell.openExternal(cloudProjectUrl(requireCloud().origin, project, file));
+  },
+  async cloudOpenOnline(id) {
+    const client = requireCloud();
+    const account = state.cloudAccount;
+    const existing = [...onlineProjects.values()].find(project => project.cloud.id === id &&
+      project.cloud.userId === account.profile.id && project.cloud.origin === account.origin);
+    if (existing) return serialize(existing.id, async () => {
+      const workspace = await refreshOnlineProject(existing);
+      activeWorkspaceId = existing.id;
+      void client.remember(id).catch(() => {});
+      return { ...workspace, preview: previews.get(existing.id)?.bytes };
+    });
+    const manifest = await client.project(id);
+    const root = await mkdtemp(path.join(await realpath(app.getPath("temp")), "quire-online-"));
+    const project = { id: randomUUID(), name: manifest.name, root, main: manifest.main, engine: "pdflatex", cache: new Map(), manifest,
+      cloud: { id, origin: account.origin, userId: account.profile.id } };
+    try {
+      await refreshCloudCache(client, manifest, root, project.cache);
+      if (client !== cloudClient) throw new CloudRequestError(401, "Sign in to open this project.");
+      onlineProjects.set(project.id, project);
+      const workspace = await activate(project);
+      void client.remember(id).catch(() => {});
+      return workspace;
+    } catch (error) {
+      onlineProjects.delete(project.id);
+      await rm(root, { force: true, recursive: true });
+      throw error;
+    }
+  },
+  cloudLiveOpen(id, entry, channel) {
+    const project = getProject(id);
+    if (id !== activeWorkspaceId || !project.cache || !isCloudId(channel) ||
+        !project.manifest.entries.some(file => file.id === entry && file.editable) || liveSockets.size >= 12) {
+      throw new Error("Open a cloud source file first.");
+    }
+    closeCloudSocket(channel);
+    const socket = requireCloud(project).connect(project.cloud.id, entry);
+    liveSockets.set(channel, socket);
+    const emit = (type, text) => window?.webContents.send("quire:cloud-live", { channel, type, text });
+    socket.on("message", message => emit("message", message.toString()));
+    socket.once("error", () => { /* The close event starts a reconnect. */ });
+    socket.once("unexpected-response", (_request, response) => {
+      response.resume();
+      if ([401, 403, 404, 410].includes(response.statusCode)) {
+        emit("message", JSON.stringify({ type: "error", status: response.statusCode, message: response.statusCode === 401
+          ? "Sign in to Quire Cloud to resume editing." : "This cloud file is no longer available." }));
+      }
+      socket.terminate();
+    });
+    socket.once("close", () => {
+      if (liveSockets.get(channel) !== socket) return;
+      liveSockets.delete(channel);
+      emit("close");
+    });
+  },
+  cloudLiveSend(channel, text) {
+    const socket = liveSockets.get(channel);
+    if (socket?.readyState === 1 && typeof text === "string" && text.length <= 24 * 1024 * 1024) socket.send(text);
+  },
+  cloudLiveClose: closeCloudSocket,
   async cloudUpload(id) {
     const project = getProject(id);
     const client = requireCloud();
@@ -429,22 +583,24 @@ const actions = {
     const account = state.cloudAccount;
     const existing = mirror && state.projects.find(project => project.cloud?.id === id &&
       project.cloud.origin === account.origin && project.cloud.userId === account.profile.id);
-    if (existing) return activate(existing);
+    if (existing && !await projectFolderMissing(existing.root)) return activate(existing);
     const manifest = await client.project(id);
     if (mirror && manifest.role === "viewer") throw new Error("Choose Download a copy for a view-only project.");
     let baseline;
     const root = await createProjectDirectory(parent, validateName(name), async stage => {
       baseline = await downloadCloudProject(client, manifest, stage);
     });
-    const project = { id: randomUUID(), name: validateName(name), root, main: manifest.main, engine: "pdflatex" };
+    const project = { id: existing?.id ?? randomUUID(), name: validateName(name), root, main: manifest.main, engine: "pdflatex" };
     if (mirror) {
       project.cloud = { id, origin: account.origin, userId: account.profile.id };
       await writeCloudBaseline(cloudBaseline(project), baseline);
     }
+    void client.remember(id).catch(() => {});
     return activate(project, parent);
   },
   async cloudDetach(id) {
     const project = getProject(id);
+    if (project.cache) throw new Error("Save a local copy to work offline.");
     await cloudWrites.get(id)?.catch(() => {});
     return serialize(id, async () => {
       delete project.cloud;
@@ -452,7 +608,11 @@ const actions = {
       return publicProject(project);
     });
   },
-  cloudSync(id) { return syncMirror(getProject(id)); },
+  cloudSync(id) {
+    const project = getProject(id);
+    if (project.cache) throw new Error("Refresh the online workspace to get the latest files.");
+    return syncMirror(project);
+  },
   setFocusMode(active) {
     if (typeof active !== "boolean") throw new TypeError("Choose a valid focus mode.");
     if (!window || focusMode === active) return;
@@ -471,7 +631,7 @@ const actions = {
   },
   async start() {
     const project = state.projects.find(entry => entry.id === state.active);
-    const empty = () => ({ project: null, files: [], recent: recentProjects(), preferences: preferences() });
+    const empty = async () => ({ project: null, files: [], recent: await recentProjects(), preferences: preferences() });
     if (!project) return empty();
     try {
       const workspace = await activate(project);
@@ -485,7 +645,7 @@ const actions = {
       }
       return workspace;
     } catch (error) {
-      if (["ENOENT", "EACCES"].includes(error.code)) {
+      if (["PROJECT_FOLDER_MISSING", "ENOENT", "EACCES"].includes(error.code)) {
         return empty();
       }
       throw error;
@@ -522,6 +682,7 @@ const actions = {
   },
   copyMcpConfig(id, write) {
     const project = getProject(id);
+    if (project.cache) throw new Error("Save a local copy to use MCP with this project.");
     const server = app.isPackaged
       ? path.join(process.resourcesPath, "mcp", "quire-mcp.mjs")
       : path.join(renderer, "mcp", "quire-mcp.mjs");
@@ -536,6 +697,29 @@ const actions = {
   },
   selectProject(id) {
     return activate(getProject(id));
+  },
+  async locateProject(id) {
+    const project = state.projects.find(entry => entry.id === id);
+    if (!project) throw new Error("Choose a recent project.");
+    const result = await dialog.showOpenDialog(window, {
+      title: "Locate “" + project.name + "”", buttonLabel: "Use This Folder", properties: ["openDirectory"],
+    });
+    if (result.canceled) return null;
+    const root = await realpath(result.filePaths[0]);
+    if (state.projects.some(item => item.id !== id && item.root === root)) {
+      throw new Error("This folder is already listed as another project.");
+    }
+    return serialize(id, async () => {
+      await cloudWrites.get(id)?.catch(() => {});
+      if (project.cloud && project.root !== root) await writeCloudBaseline(cloudBaseline(project), new Map());
+      return activate({ ...project, root });
+    });
+  },
+  async forgetProject(id) {
+    state.projects = state.projects.filter(project => project.id !== id);
+    if (state.active === id) state.active = null;
+    await saveState();
+    return recentProjects();
   },
   projectLocation: defaultProjectLocation,
   async chooseProjectLocation(current) {
@@ -580,6 +764,14 @@ const actions = {
   },
   async reveal(id, relative) {
     const project = getProject(id);
+    if (project.cache) {
+      if (!relative) throw new Error("Save a local copy to reveal this project folder.");
+      const entry = onlineEntry(project, relative);
+      if (entry.kind !== "file") throw new Error("Choose a file to download.");
+      const result = await dialog.showSaveDialog(window, { title: "Download file", defaultPath: path.basename(relative) });
+      if (!result.canceled) await atomicWrite(result.filePath, await requireCloud(project).version(project.cloud.id, entry));
+      return;
+    }
     if (relative) {
       shell.showItemInFolder(await projectPath(project.root, relative));
     } else {
@@ -589,6 +781,7 @@ const actions = {
   },
   async refresh(id) {
     const project = getProject(id);
+    if (project.cache) return serialize(id, () => refreshOnlineProject(project));
     const entries = await listWorkspace(project.root);
     const previous = project.main;
     checkMainDocument(project, entries.files);
@@ -612,7 +805,8 @@ const actions = {
   },
   save(id, relative, contents, version) {
     return serialize(id, async () => {
-      const { root } = getProject(id);
+      const { root, cache } = getProject(id);
+      if (cache) throw new Error("Reconnect the live editor to save this file.");
       const file = await projectPath(root, relative, { editable: true });
       return saveSource(file, contents, version, root);
     });
@@ -643,6 +837,10 @@ const actions = {
   createFile(id, relative) {
     return serialize(id, async () => {
       const project = getProject(id);
+      if (project.cache) {
+        await requireCloud(project).put(project.cloud.id, { path: cloudPath(relative), kind: "file" }, null, Buffer.alloc(0));
+        return refreshOnlineProject(project);
+      }
       await withProjectWrite(project.root, () => createSource(project.root, relative));
       return activate(project);
     });
@@ -650,6 +848,11 @@ const actions = {
   createFolder(id, parent, name) {
     const project = getProject(id);
     if (!validProjectName(name)) throw new Error("Enter a valid folder name.");
+    if (project.cache) return serialize(id, async () => {
+      const relative = cloudPath(parent ? parent + "/" + name : name);
+      await requireCloud(project).put(project.cloud.id, { path: relative, kind: "folder" }, null);
+      return refreshOnlineProject(project);
+    });
     return serialize(id, () => withProjectWrite(project.root, async () => {
       const { file } = await projectEntry(project.root, parent, true);
       await mkdir(path.join(file, name)).catch(error => {
@@ -661,6 +864,11 @@ const actions = {
   },
   moveEntry(id, from, to) {
     const project = getProject(id);
+    if (project.cache) return serialize(id, async () => {
+      await requireCloud(project).rename(project.cloud.id, onlineEntry(project, from), to);
+      project.main = relocatePath(project.main, from, to);
+      return refreshOnlineProject(project);
+    });
     return serialize(id, () => withProjectWrite(project.root, async () => {
       await moveProjectEntry(project.root, from, to);
       project.main = relocatePath(project.main, from, to);
@@ -671,10 +879,14 @@ const actions = {
     const project = getProject(id);
     const choice = await dialog.showMessageBox(window, {
       type: "warning", title: "Move to Trash", message: `Move “${path.basename(relative)}” to Trash?`,
-      detail: project.cloud ? "Quire Cloud will synchronize this removal. File versions remain in Cloud history." : "",
+      detail: project.cloud ? "Quire Cloud records this removal in project history." : "",
       buttons: ["Cancel", "Move to Trash"], defaultId: 0, cancelId: 0, noLink: true,
     });
     if (choice.response !== 1) return null;
+    if (project.cache) return serialize(id, async () => {
+      await requireCloud(project).remove(project.cloud.id, onlineEntry(project, relative));
+      return refreshOnlineProject(project);
+    });
     return serialize(id, () => withProjectWrite(project.root, async () => {
       const { file } = await projectEntry(project.root, relative);
       await shell.trashItem(file);
@@ -710,7 +922,7 @@ const actions = {
     project.main = relative;
     project.engine = engine;
     try {
-      await saveState();
+      if (!project.cache) await saveState();
     } catch (error) {
       Object.assign(project, previous);
       throw error;
@@ -719,12 +931,15 @@ const actions = {
   },
   async build(id) {
     const project = getProject(id);
-    const { root, main, engine } = project;
-    if (!main) throw new Error("Add a .tex file to build this project.");
-    const files = await listFiles(root, "", true);
-    const { mapping, ...result } = await compileProject(root, main, engine);
-    if (result.ok) previews.set(id, { bytes: result.bytes, name: result.name, main, engine, files, mapping, issues: result.issues });
-    return { ...result, syncAvailable: !!mapping };
+    return serialize(id, async () => {
+      if (project.cache) await refreshOnlineProject(project);
+      const { root, main, engine } = project;
+      if (!main) throw new Error("Add a .tex file to build this project.");
+      const files = await listFiles(root, "", true);
+      const { mapping, ...result } = await compileProject(root, main, engine);
+      if (result.ok) previews.set(id, { bytes: result.bytes, name: result.name, main, engine, files, mapping, issues: result.issues });
+      return { ...result, syncAvailable: !!mapping };
+    });
   },
   async syncToPdf(id, relative, line, column) {
     if (!Number.isInteger(line) || line < 1 || !Number.isInteger(column) || column < 1) return null;
@@ -869,7 +1084,7 @@ function createWindow() {
       window.webContents.send("quire:prepare-close");
     }
   });
-  window.on("closed", () => { window = null; });
+  window.on("closed", () => { window = null; closeCloudSockets(); });
   void window.loadURL(`${origin}/index.html`);
 }
 
@@ -882,6 +1097,11 @@ else {
     else if (app.isReady()) createWindow();
   });
   app.on("before-quit", () => { requestedQuit = true; });
+  app.on("will-quit", () => {
+    for (const project of onlineProjects.values()) {
+      try { rmSync(project.root, { recursive: true, force: true }); } catch { /* The system temp directory can clean up later. */ }
+    }
+  });
   app.whenReady().then(async () => {
     protocol.handle("quire", request => {
       const url = new URL(request.url);

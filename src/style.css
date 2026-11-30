@@ -1286,3 +1286,35 @@ dialog[data-variant=project-setup] { width: min(486px, calc(100% - 32px)); }
   @keyframes fade-in { from { opacity: 0; } }
   @keyframes location-in { from { opacity: .15; transform: scaleY(.65); } }
 }
+.cloud-pair-code,
+.cloud-open-actions,
+.recent-unavailable {
+  min-width: 0;
+}
+.cloud-pair-code {
+  display: block;
+  padding: 12px;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  color: var(--accent);
+  font: 600 24px/1.3 ui-monospace, monospace;
+  letter-spacing: .14em;
+  text-align: center;
+  user-select: text;
+}
+.cloud-open-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.recent-unavailable {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+#dialog .text-button {
+  justify-self: start;
+  color: var(--accent-ink);
+  font-weight: 550;
+}
+#dialog .text-button:hover { text-decoration: underline; }
