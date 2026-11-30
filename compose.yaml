@@ -1,6 +1,6 @@
 services:
   quire-cloud:
-    image: ghcr.io/wiaderekb/quire-cloud@sha256:a3e88cd6eeb461e5ad241d709316cf4287060e800777ff100f31f279c31c46bb
+    image: ghcr.io/wiaderekb/quire-cloud@sha256:11fcdaee0398ec494c6d2948ce0ef453d3e2236a183dd6cbde4e6955e0d18c63
     restart: unless-stopped
     environment:
       QUIRE_PUBLIC_URL: "${QUIRE_PUBLIC_URL:?Set the Quire Cloud origin}"
