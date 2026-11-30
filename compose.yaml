@@ -1,0 +1,21 @@
+services:
+  quire-cloud:
+    image: ghcr.io/wiaderekb/quire-cloud@sha256:a3e88cd6eeb461e5ad241d709316cf4287060e800777ff100f31f279c31c46bb
+    restart: unless-stopped
+    environment:
+      QUIRE_PUBLIC_URL: "${QUIRE_PUBLIC_URL:?Set the Quire Cloud origin}"
+      QUIRE_ADMIN_NAME: "${QUIRE_ADMIN_NAME:-Quire admin}"
+      QUIRE_ADMIN_EMAIL: "${QUIRE_ADMIN_EMAIL:-}"
+      QUIRE_ADMIN_PASSWORD: "${QUIRE_ADMIN_PASSWORD:-}"
+    ports:
+      - "${QUIRE_BIND_ADDRESS:?Set the Docker host LAN address}:${QUIRE_PORT:-8787}:8787"
+    volumes:
+      - data:/var/lib/quire
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:
+    external: true
+    name: "${QUIRE_DATA_VOLUME:-quire-cloud-data}"
