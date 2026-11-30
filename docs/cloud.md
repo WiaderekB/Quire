@@ -1,5 +1,7 @@
 # Quire Cloud
 
+For automated deployments on a Docker host managed with Portainer, see [Deploy Quire Cloud with Portainer](cloud-portainer.md).
+
 ## Run your server
 
 Copy `.env.example` to `.env`. Set your administrator email and a password of at least 12 characters. Then run:

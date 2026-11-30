@@ -1,0 +1,21 @@
+services:
+  quire-cloud:
+    image: __QUIRE_CLOUD_IMAGE__
+    restart: unless-stopped
+    environment:
+      QUIRE_PUBLIC_URL: "${QUIRE_PUBLIC_URL:?Set the Quire Cloud origin}"
+      QUIRE_ADMIN_NAME: "${QUIRE_ADMIN_NAME:-Quire admin}"
+      QUIRE_ADMIN_EMAIL: "${QUIRE_ADMIN_EMAIL:-}"
+      QUIRE_ADMIN_PASSWORD: "${QUIRE_ADMIN_PASSWORD:-}"
+    ports:
+      - "${QUIRE_BIND_ADDRESS:?Set the Docker host LAN address}:${QUIRE_PORT:-8787}:8787"
+    volumes:
+      - data:/var/lib/quire
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:
+    external: true
+    name: "${QUIRE_DATA_VOLUME:-quire-cloud-data}"
