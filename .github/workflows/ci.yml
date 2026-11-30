@@ -105,9 +105,10 @@ jobs:
           digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/quire-cloud-image.json")
           stack="$RUNNER_TEMP/quire-cloud-compose.yaml"
           sed "s|__QUIRE_CLOUD_IMAGE__|$image@$digest|" deploy/portainer.compose.yaml > "$stack"
-          for platform in linux/amd64 linux/arm64; do
-            bash .github/scripts/smoke-cloud-stack.sh "$stack" "$platform"
-          done
+          bash .github/scripts/smoke-cloud-stack.sh "$stack" linux/amd64
+          # Docker's classic image store keeps one platform per index digest.
+          docker image rm "$image@$digest"
+          bash .github/scripts/smoke-cloud-stack.sh "$stack" linux/arm64
           printf 'Quire Cloud image `%s`\n' "$image@$digest" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Update Portainer's deployment branch
