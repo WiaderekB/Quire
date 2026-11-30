@@ -20,3 +20,12 @@ sudo mkdir -m 0755 /opt/Quire &&
 ```
 
 Launch Quire as your regular user with `/opt/Quire/quire`. For local PDF compilation, install `latexmk` and the TeX packages your project needs. On Ubuntu, `sudo apt install latexmk texlive-latex-base texlive-latex-recommended lmodern` supports the bundled example project.
+
+## Open Quire Cloud links
+
+Install the desktop entry for builds that include Quire Cloud. If you extracted Quire somewhere else, edit the `Exec` path before installing the entry. [Quire desktop entry](../packaging/linux/quire.desktop)
+
+```sh
+install -D -m 0644 quire.desktop "${XDG_DATA_HOME:-$HOME/.local/share}/applications/quire.desktop"
+xdg-mime default quire.desktop x-scheme-handler/quire-cloud
+```

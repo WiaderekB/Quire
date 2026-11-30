@@ -3,22 +3,13 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
+import { editableCloudPath, maxCloudSourceBytes } from "../shared/cloud.mjs";
 
-const editableExtensions = new Set([
-  ".tex", ".bib", ".sty", ".cls", ".bst", ".ltx", ".tikz", ".pgf", ".txt",
-  ".md", ".csv", ".tsv", ".latex", ".bbl", ".cfg", ".def",
-]);
 const generatedFiles = /\.(?:aux|fls|fdb_latexmk|log|synctex\.gz|toc|out|blg|bcf|run\.xml)$/i;
-const maxSourceBytes = 4 * 1024 * 1024;
+const maxSourceBytes = maxCloudSourceBytes;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-const isVisibleName = name => !name.startsWith(".") && name !== "node_modules" && !generatedFiles.test(name);
-
-export function isSyncPath(relative) {
-  const parts = relative.split("/");
-  return parts.slice(0, -1).every(isVisibleName) &&
-    (isVisibleName(parts.at(-1)) || [".gitignore", ".latexmkrc"].includes(parts.at(-1)));
-}
+export const isVisibleName = name => !name.startsWith(".") && name !== "node_modules" && !generatedFiles.test(name);
 
 export async function withProjectWrite(root, operation) {
   // Use the same directory from Electron and MCP, even when their TMPDIR values differ.
@@ -50,10 +41,7 @@ export async function withProjectWrite(root, operation) {
   }
 }
 
-export function isEditable(file) {
-  return editableExtensions.has(path.extname(file).toLowerCase()) ||
-    [".gitignore", ".latexmkrc"].includes(path.basename(file));
-}
+export const isEditable = editableCloudPath;
 
 export async function projectPath(root, relative, { newFile = false, editable = false } = {}) {
   if (typeof relative !== "string" || relative.includes("\\") ||

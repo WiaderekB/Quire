@@ -1,0 +1,18 @@
+services:
+  quire-cloud:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${QUIRE_PORT:-8787}:8787"
+    environment:
+      QUIRE_PUBLIC_URL: "${QUIRE_PUBLIC_URL:-}"
+      QUIRE_ADMIN_NAME: "${QUIRE_ADMIN_NAME:-Quire admin}"
+      QUIRE_ADMIN_EMAIL: "${QUIRE_ADMIN_EMAIL:-}"
+      QUIRE_ADMIN_PASSWORD: "${QUIRE_ADMIN_PASSWORD:-}"
+    volumes:
+      - quire-cloud-data:/var/lib/quire
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  quire-cloud-data:

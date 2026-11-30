@@ -23,6 +23,8 @@ import { latexSymbols } from "../desktop/latex-symbols.mjs";
 import type { Heading, SourceLocation } from "../desktop/latex-symbols.mjs";
 import { displayShortcut, resolveShortcut } from "../desktop/shortcuts.mjs";
 import { texText } from "../desktop/templates.mjs";
+import { cloudSize } from "../shared/cloud.mjs";
+import type { CloudLink, CloudProject } from "../shared/cloud.mjs";
 
 const mac = api.platform === "darwin";
 const shortcut = mac ? "⌘↵" : "Ctrl+↵";
@@ -46,7 +48,7 @@ app.innerHTML = `
       <button data-view="preview" title="Preview only" aria-label="Preview only" aria-pressed="false">${icon("filePdf")}<span>PDF</span></button>
     </div>
     <div class="top-actions">
-      <button id="cloud-button" class="cloud-button" hidden>${icon("cloud")}<span>Sync</span></button>
+      <button id="cloud-button" class="cloud-button" title="Quire Cloud" aria-label="Quire Cloud" aria-haspopup="dialog">${icon("cloud")}<span>Cloud</span></button>
       <button id="focus-button" class="icon-button" title="Focus mode (Esc to exit)" aria-label="Focus mode" aria-pressed="false">${icon("scan")}</button>
       <button id="settings" class="icon-button" type="button" title="Settings (${settingsShortcut})" aria-label="Settings">${icon("gear")}</button>
       <div class="compile-group">
@@ -236,12 +238,12 @@ let currentBuildLog = "";
 let syncMessage = "";
 let syncError = false;
 let syncRetries = 0;
+let previousSyncConflict = "";
 let buildMessage = "";
 let buildError = false;
 let buildStale = false;
 let saveError = "";
 let savePending = false;
-let editCount = 0;
 let buildRevision = 0;
 const saveCancelled = Symbol("saveCancelled");
 let dialogAction: ((data: FormData) => Promise<void>) | undefined;
@@ -430,18 +432,7 @@ function renderStatus() {
   el<HTMLButtonElement>("reveal-pdf").disabled = !view || !workspace.project?.main || building || applying;
   renderSidebar();
   el<HTMLButtonElement>("insert-block").disabled = !view || !/\.(tex|ltx)$/i.test(activeFile?.path ?? "") || applying;
-  const cloud = el<HTMLButtonElement>("cloud-button");
-  const connected = !!workspace.project?.connection;
-  const label = syncing ? "Syncing…" : "Sync";
-  if (cloud.dataset.label !== label) {
-    cloud.dataset.label = label;
-    cloud.title = syncing ? label : "Sync with Overleaf";
-    cloud.setAttribute("aria-label", cloud.title);
-    cloud.innerHTML = icon(syncing ? "refresh" : "cloudCheck") + `<span>${label}</span>`;
-  }
-  cloud.hidden = !connected;
-  cloud.disabled = (connected && !!syncingProject) || switching;
-  cloud.classList.toggle("working", syncing);
+  el<HTMLButtonElement>("cloud-button").disabled = switching;
   renderExport();
 }
 
@@ -977,7 +968,6 @@ function renderCursor() {
 
 function edited(update: ViewUpdate) {
   if (update.docChanged) {
-    editCount += 1;
     savePending = true;
     clearTimeout(outlineTimer);
     outlineTimer = window.setTimeout(() => { renderOutline(); renderCursor(); }, 110);
@@ -1028,7 +1018,7 @@ async function flush() {
     source = { version: nextVersion, text };
     savePending = view?.state.sliceDoc() !== text;
     saveError = "";
-    if (project.connection && !syncingProject && !syncError) syncMessage = "Changes to sync";
+    if (project.cloud && !syncingProject && !syncError) syncMessage = "Changes to sync";
     queueSync();
     if (!building) queueCompile();
     queueSymbols();
@@ -1132,6 +1122,7 @@ function projectWelcome() {
     ["New project", "plus", "blue", () => run(newProject)],
     ["Open folder", "folderOpen", "mint", () => run(openFolder)],
     ["Template library", "bookOpen", "lilac", () => run(openTemplateLibrary)],
+    ["Quire Cloud", "cloud", "blue", () => run(openCloud)],
   ] as const).map(([label, symbol, tone, action]) => {
     const button = textButton(label, action, "welcome-action");
     button.dataset.tone = tone;
@@ -1150,7 +1141,7 @@ function projectWelcome() {
   recent.append(heading);
   for (const project of workspace.recent.slice(0, 4)) {
     const entry = textButton("", () => run(() => changeProject(() => api.selectProject(project.id))), "popover-item");
-    entry.innerHTML = icon(project.connection ? "cloud" : "folder");
+    entry.innerHTML = icon(project.cloud ? "cloud" : "folder");
     const name = document.createElement("span");
     name.className = "recent-name";
     name.textContent = project.name;
@@ -1259,9 +1250,10 @@ async function loadWorkspace(next: Workspace, first = false) {
   setStatus("format-status", null, "");
   el("project-name").textContent = next.project?.name ?? "Projects";
   document.title = next.project ? `${next.project.name} — Quire` : "Quire";
-  syncMessage = next.project?.connection ? "Overleaf connected" : "";
+  syncMessage = next.project?.cloud ? "Waiting for cloud sync" : "";
   syncError = false;
   syncRetries = 0;
+  previousSyncConflict = "";
   buildStale = next.previewStale === true;
   syncAvailable = next.syncAvailable === true;
   buildIssues = next.issues ?? [];
@@ -1276,7 +1268,7 @@ async function loadWorkspace(next: Workspace, first = false) {
   const results = await Promise.allSettled([openFile(initial, { reload: true, focus: !first && !dialog.open }), showPdf(next.preview)]);
   for (const result of results) if (result.status === "rejected") notify(message(result.reason), true);
   queueSymbols(0);
-  if (next.project?.connection?.auto) queueSync(6000);
+  if (next.project?.cloud) queueSync(6000);
   if (!next.preview || buildStale) queueCompile();
 }
 
@@ -1474,12 +1466,12 @@ function importFiles(folder = "") {
   });
 }
 
-function queueSync(delay = 4200) {
-  if (!syncError) scheduleSync(delay);
+function queueSync(delay = 2200) {
+  scheduleSync(delay);
 }
 
 function scheduleSync(delay: number) {
-  if (!workspace.project?.connection?.auto) return;
+  if (!workspace.project?.cloud) return;
   clearTimeout(autoSyncTimer);
   autoSyncTimer = window.setTimeout(() => { void sync(false); }, delay);
 }
@@ -1493,7 +1485,12 @@ async function refreshProject(incoming = false) {
     if (workspace.project?.id !== project.id || switching || switchingFile || recovering || (!incoming && applying)) return;
     const changed = fresh.files.length !== files.length || fresh.files.some((file, index) =>
       file.path !== files[index].path || file.stamp !== files[index].stamp);
-    if (incoming || project.main !== fresh.project?.main || (preview.hasDocument ? fresh.previewStale : changed)) {
+    const folders = workspace.folders ?? [];
+    const folderChange = (fresh.folders ?? []).length !== folders.length ||
+      fresh.folders?.some((folder, index) => folder !== folders[index]);
+    const mainChanged = project.main !== fresh.project?.main;
+    if (!changed && !folderChange && !mainChanged) return;
+    if (incoming || mainChanged || (preview.hasDocument ? fresh.previewStale : changed)) {
       invalidatePreview();
       queueCompile();
     }
@@ -1507,69 +1504,58 @@ async function refreshProject(incoming = false) {
 
 async function sync(manual: boolean) {
   const project = workspace.project;
-  if (!project?.connection || syncingProject || (!manual && !project.connection.auto)) return;
-  if (switching || switchingFile || building || refreshing || recovering || (!manual && dialog.open)) {
-    if (!manual) scheduleSync(1000);
+  if (!project?.cloud) return;
+  if (syncingProject || switching || switchingFile || building || refreshing || recovering || modalOpen()) {
+    if (!syncingProject) scheduleSync(1600);
     return;
   }
   clearTimeout(autoSyncTimer);
   syncingProject = project.id;
   syncError = false;
-  syncMessage = "Syncing with Overleaf…";
-  let nextSync: number | undefined;
+  syncMessage = "Syncing with Quire Cloud…";
+  let next = 20_000;
   renderStatus();
-  try {
-    await api.fetch(project.id);
-    if (workspace.project?.id !== project.id) return;
-    if (building || switching || switchingFile || dialogBusy || refreshing || recovering) {
-      syncMessage = "Overleaf connected";
-      nextSync = 1000;
-      return;
-    }
+  async function refreshAfterSync() {
+    if (workspace.project?.id !== project?.id || switching || switchingFile || recovering) return;
     applying = true;
-    setReadOnly(view, true);
-    renderStatus();
-    let integrated;
-    let stagedRevision;
-    try {
-      await flush();
-      stagedRevision = editCount;
-      integrated = await api.integrate(project.id);
-      if (integrated.changed) await refreshProject(true);
-    } finally {
+    try { await refreshProject(true); } finally {
       applying = false;
       setReadOnly(view, false);
-      renderStatus();
     }
-    if (integrated.conflicts.length) {
-      syncRetries = 0;
-      syncError = true;
-      syncMessage = "Overleaf conflict";
-      notify(`Local and Overleaf edits overlap in ${integrated.conflicts.join(", ")}. Both versions are still available.`, true);
-      return;
-    }
-    if (integrated.needsPush) await api.push(project.id);
+  }
+  try {
+    await flush();
     if (workspace.project?.id !== project.id) return;
-    const hasNewEdits = stagedRevision !== editCount || savePending;
-    syncMessage = hasNewEdits ? "Changes to sync" : "Synced with Overleaf";
+    const before = source?.version;
+    const result = await api.cloudSync(project.id);
+    if (workspace.project?.id !== project.id) return;
+    const editedDuringSync = before !== source?.version || savePending;
+    if (result.incoming) await refreshAfterSync();
     syncRetries = 0;
-    nextSync = hasNewEdits ? 4200 : 60_000;
+    if (result.conflicts.length) {
+      syncError = true;
+      syncMessage = "Cloud conflict · both versions kept";
+      const summary = result.conflicts.slice(0, 4).join(", ");
+      if (manual || previousSyncConflict !== summary) notify("Review your local and cloud versions for " + summary + ".", true);
+      previousSyncConflict = summary;
+    } else {
+      previousSyncConflict = "";
+      syncMessage = result.skipped.length ? `Cloud synced · ${result.skipped.length} skipped` :
+        result.retry ? "Syncing newer changes…" : "Synced with Quire Cloud";
+      if (result.skipped.length && manual) notify("Skipped unsupported names or large files: " + result.skipped.slice(0, 4).join(", "), true);
+    }
+    if (result.retry || editedDuringSync) next = 3200;
   } catch (error) {
     if (workspace.project?.id !== project.id) return;
     syncError = true;
     syncMessage = message(error);
-    if (typeof error === "object" && error && "code" in error && error.code === "SYNC_RETRY") {
-      nextSync = 4000 * 2 ** Math.min(syncRetries++, 4);
-      nextSync = Math.min(nextSync, 60_000);
-    } else {
-      syncRetries = 0;
-      if (saveError) nextSync = 60_000;
-    }
+    next = Math.min(4000 * 2 ** Math.min(syncRetries++, 4), 60_000);
     if (manual) notify(syncMessage, true);
+    if (!saveError) await refreshAfterSync().catch(() => {});
   } finally {
     syncingProject = undefined;
-    if (workspace.project?.id !== project.id) queueSync();
-    else if (nextSync !== undefined) scheduleSync(nextSync);
+    if (workspace.project?.id === project.id) scheduleSync(next);
+    else queueSync();
     renderStatus();
   }
 }
@@ -1724,17 +1710,21 @@ function showMenu() {
     item("folder", "New folder…", () => newFolder());
     item("folder", "Show project folder", () => api.reveal(project.id));
   }
-  if (project?.connection) {
-    item("settings", "Connection settings…", connectionSettings);
-    item("externalLink", "Open on Overleaf", () => api.openOverleaf(project.id));
-  } else item("cloud", "Connect Overleaf…", connect);
+  item("cloud", "Quire Cloud…", openCloud);
+  if (project?.cloud) {
+    item("externalLink", "Open live editor", () => api.cloudOpen(project.cloud?.id, activeFile?.path));
+    item("refresh", "Sync now", () => sync(true));
+    item("settings", "Stop syncing this folder…", detachCloudFolder);
+  } else if (project) {
+    item("upload", "Add this folder to Cloud…", addFolderToCloud);
+  }
   if (workspace.recent.length) {
     const section = document.createElement("div");
     section.className = "popover-heading";
     section.textContent = "Recent projects";
     popover.append(section);
     for (const recent of workspace.recent.slice(0, 8)) {
-      const button = item(recent.connection ? "cloud" : "folder", recent.name,
+      const button = item(recent.cloud ? "cloud" : "folder", recent.name,
         () => project?.id === recent.id ? el("project-menu").focus() : changeProject(() => api.selectProject(recent.id)));
       button.title = recent.root;
       if (project?.id === recent.id) {
@@ -1763,7 +1753,7 @@ function quickCommands(): QuickItem[] {
     { label: "Formatter settings", symbol: "format", action: () => openSettings("formatter") } satisfies QuickItem,
     { label: preferences.vimMode ? "Disable Vim mode" : "Enable Vim mode", symbol: "terminal", action: toggleVim } satisfies QuickItem,
   ];
-  if (!workspace.project?.connection) commands.push({ label: "Connect Overleaf", symbol: "cloud", action: connect });
+  commands.push({ label: "Quire Cloud", symbol: "cloud", action: openCloud });
   if (!workspace.project) return commands;
   commands.push(
     action("New file", "new-file", "plus"), action("Import files", "import", "upload"),
@@ -1796,8 +1786,8 @@ function quickCommands(): QuickItem[] {
   if (activeFile) {
     commands.push({ label: pinnedTabs.has(activeFile.path) ? "Unpin current tab" : "Pin current tab", symbol: "pin", action: () => togglePin() });
   }
-  if (workspace.project?.connection) commands.push(action("Sync Overleaf", "sync", "refresh"));
-  else commands.push({ label: "Connect Overleaf", symbol: "cloud", action: connect });
+  if (workspace.project?.cloud) commands.push(action("Sync with Quire Cloud", "sync", "refresh"));
+  else commands.push({ label: "Add this folder to Cloud", symbol: "upload", action: addFolderToCloud });
   return commands;
 }
 
@@ -1852,8 +1842,8 @@ function renderQuickItems() {
   });
   const files = query ? workspace.files.map(route) : recent.length ? recent : workspace.files.slice(0, 3).map(route);
   const projects: QuickItem[] = workspace.recent.map(project => ({
-    label: project.name, symbol: project.connection ? "cloud" : "folder",
-    detail: project.id === workspace.project?.id ? "Current project" : project.connection ? "Overleaf" : undefined,
+    label: project.name, symbol: project.cloud ? "cloud" : "folder",
+    detail: project.id === workspace.project?.id ? "Current project" : project.cloud ? "Synced folder" : undefined,
     action: () => project.id === workspace.project?.id ? undefined : changeProject(() => api.selectProject(project.id)),
   }));
   const outline: QuickItem[] = outlineEntries.map(heading => ({
@@ -1978,7 +1968,7 @@ async function openSettings(section?: string) {
   const settings = settingsView(preferences, {
     section, mac,
     mcp: context ? () => { dialog.close(); openMcpSettings(); } : undefined,
-    connection: context?.connection ? () => { dialog.close(); connectionSettings(); } : undefined,
+    cloud: () => { dialog.close(); run(openCloud); },
     capture: active => run(() => api.captureShortcuts(active)),
   });
   settingsCleanup = settings.finishRecording;
@@ -2142,7 +2132,7 @@ function newFile(folder = "") {
     title: "New file", symbol: "fileCode", label: "Create file", description: folder || "Use a slash to put the file in a folder.",
     fields: [field("File name", "name", { placeholder: "sections/results.tex", required: true, spellcheck: false })],
     submit: async data => {
-      if (applying) throw new Error("Wait for Overleaf sync to finish.");
+      if (applying) throw new Error("Wait for cloud sync to finish.");
       const relative = joins(folder, value(data, "name"));
       if (folder) collapse.delete(folder + "/");
       await mutateFiles(id => api.createFile(id, relative));
@@ -2152,44 +2142,150 @@ function newFile(folder = "") {
   });
 }
 
-async function connect() {
-  if (modalOpen()) return;
-  const location = await api.projectLocation();
-  if (modalOpen()) return;
-  const name = field("Project name", "name", { placeholder: "My project", required: true, maxLength: 80 });
+function cloudSignIn(
+  info: Awaited<ReturnType<typeof api.cloudInfo>>,
+  link: CloudLink | null = null,
+  next: () => Promise<void> = openCloud,
+) {
   showDialog({
-    title: "Connect Overleaf", symbol: "cloud", label: "Connect project", variant: "project-setup",
-    description: "Open an Overleaf project here. Quire saves a local copy and syncs edits back through Git.",
+    title: "Sign in to Quire Cloud", symbol: "cloud", label: "Sign in",
+    description: link ? `Sign in to ${new URL(link.origin).host} to open this project.` :
+      "Enter the address of your team’s Quire Cloud and use the same account as in your browser.",
     fields: [
-      name,
-      projectLocationField(location, name.querySelector("input")!),
-      field("Project or Git URL", "url", { placeholder: "https://www.overleaf.com/project/…", required: true, spellcheck: false }),
-      field("Git authentication token", "token", { type: "password", placeholder: "From Overleaf account settings", required: true, autocomplete: "off" }),
+      field("Server", "origin", {
+        type: "url", value: link?.origin ?? info.origin, readOnly: !!link, placeholder: "https://quire.example.com",
+        required: true, spellcheck: false, maxLength: 2048,
+      }),
+      field("Email", "email", { type: "email", value: link && link.origin !== info.origin ? "" : info.email,
+        required: true, autocomplete: "username", maxLength: 254 }),
+      field("Password", "password", { type: "password", required: true, autocomplete: "current-password", maxLength: 128 }),
     ],
-    submit: data => changeProject(() => api.connect(value(data, "url"), value(data, "token"),
-      value(data, "name"), String(data.get("location")))),
+    submit: async data => {
+      await api.cloudSignIn(value(data, "origin"), value(data, "email"), String(data.get("password") ?? ""));
+      queueSync(700);
+      if (link) await api.cloudOpen(link.project, link.file);
+      else dialog.addEventListener("close", () => run(next), { once: true });
+    },
   });
 }
 
-function connectionSettings() {
-  const project = workspace.project;
-  if (!project?.connection) return;
-  const auto = field("Sync automatically", "auto", { type: "checkbox", checked: project.connection.auto });
-  auto.classList.add("checkbox-field");
-  showDialog({
-    title: "Overleaf connection", symbol: "cloud", label: "Save settings", description: project.connection.web,
-    fields: [
-      field("New Git authentication token", "token", { type: "password", placeholder: "Current token stays when blank", autocomplete: "off" }),
-      auto,
-    ],
-    submit: async data => {
-      workspace.project = await api.configureConnection(project.id, value(data, "token"), data.has("auto"));
-      syncError = false;
-      syncRetries = 0;
-      syncMessage = "Overleaf connected";
+async function openCloud() {
+  if (modalOpen()) return;
+  const [info, link] = await Promise.all([api.cloudInfo(), api.cloudPendingLink()]);
+  if (modalOpen()) return;
+  if (!info.account || link) return cloudSignIn(info, link);
+  const actions = document.createElement("div");
+  actions.className = "cloud-hub-actions";
+  const afterClosing = (action: () => void | Promise<unknown>) => () => {
+    dialog.close();
+    run(action);
+  };
+  actions.append(
+    textButton("Open Cloud drive", afterClosing(() => api.cloudOpen()), "primary-button"),
+    textButton(workspace.project ? "Add this folder" : "Choose local folder…", afterClosing(addFolderToCloud)),
+    textButton("Sign out", afterClosing(async () => {
+      await api.cloudSignOut();
+      syncMessage = workspace.project?.cloud ? "Sign in to sync this folder" : "";
       renderStatus();
+      notify("Signed out of Quire Cloud");
+    })),
+  );
+  if (workspace.project?.cloud) actions.querySelectorAll("button")[1].disabled = true;
+  const account = document.createElement("p");
+  account.className = "cloud-hub-account";
+  account.textContent = `${info.account.name} · ${info.account.email}`;
+  const filter = field("Cloud projects", "cloud-filter", { type: "search", placeholder: "Find a project…", autocomplete: "off" });
+  const query = filter.querySelector("input")!;
+  const list = document.createElement("div");
+  list.className = "cloud-hub-projects";
+  list.textContent = "Loading projects…";
+  showDialog({
+    title: "Quire Cloud", symbol: "cloud", label: "Done", description: "",
+    variant: "cloud-hub", actionOnly: true, fields: [account, actions, filter, list], submit: async () => {},
+  });
+  try {
+    const response = await api.cloudProjects();
+    const quota = response.account.quotaBytes;
+    account.textContent = `${response.account.name} · ${cloudSize(response.account.usedBytes)}${quota === null ? " used" : " of " + cloudSize(quota)}`;
+    const render = () => {
+      list.replaceChildren();
+      const search = query.value.trim().toLowerCase();
+      for (const project of response.projects.filter(project => project.name.toLowerCase().includes(search))) {
+        const row = document.createElement("div");
+        row.className = "cloud-hub-project";
+        const title = document.createElement("strong");
+        title.textContent = project.name;
+        const meta = document.createElement("small");
+        meta.textContent = `${project.fileCount} ${project.fileCount === 1 ? "file" : "files"} · ${project.owner.name}`;
+        const details = document.createElement("div");
+        details.append(title, meta);
+        row.append(details,
+          textButton("Open online", afterClosing(() => api.cloudOpen(project.id))),
+          textButton("Local copy…", afterClosing(() => downloadCloud(project))));
+        list.append(row);
+      }
+      if (!list.childElementCount) list.textContent = search ? "No matching projects." : "Create a project in Cloud drive or add a local folder.";
+    };
+    render();
+    query.addEventListener("input", render);
+  } catch (error) {
+    list.textContent = message(error);
+    if (typeof error === "object" && error && "code" in error && error.code === "CLOUD_SIGN_IN") {
+      list.append(textButton("Sign in again", afterClosing(() => cloudSignIn(info))));
+    }
+  }
+}
+
+async function downloadCloud(project: CloudProject) {
+  const location = await api.projectLocation();
+  if (modalOpen()) return;
+  const defaultName = project.name.replace(/[\\/:<>|?*".]+/g, " ").trim().slice(0, 80) || "Cloud project";
+  const name = field("Folder name", "name", { value: defaultName, required: true, maxLength: 80 });
+  const modes: [string, string][] = project.role === "viewer" ? [["copy", "Download a copy"]] :
+    [["mirror", "Keep this folder in sync"], ["copy", "Download a copy"]];
+  showDialog({
+    title: "Save a local copy", symbol: "download", label: "Download", description: project.name, variant: "project-setup",
+    fields: [name, projectLocationField(location, name.querySelector("input")!), select("Local copy", "mode", modes, modes[0][0])],
+    submit: data => changeProject(() => api.cloudDownload(project.id, value(data, "name"), value(data, "location"), value(data, "mode") === "mirror")),
+  });
+}
+
+async function addFolderToCloud() {
+  if (!workspace.project) await openFolder();
+  const project = workspace.project;
+  if (!project || project.cloud || modalOpen()) return;
+  const info = await api.cloudInfo();
+  if (modalOpen()) return;
+  if (!info.account) return cloudSignIn(info, null, addFolderToCloud);
+  showDialog({
+    title: "Add folder to Cloud", symbol: "cloud", label: "Add and sync", description:
+      `Upload “${project.name}” to ${new URL(info.origin).host} and keep editing this folder offline.`,
+    fields: [],
+    submit: async () => {
+      await flushForNavigation();
+      workspace.project = await api.cloudUpload(project.id);
+      workspace.recent = workspace.recent.map(recent => recent.id === project.id ? workspace.project! : recent);
+      syncMessage = "Waiting for cloud sync";
+      syncError = false;
+      renderStatus();
+      queueSync(200);
+    },
+  });
+}
+
+function detachCloudFolder() {
+  const project = workspace.project;
+  if (!project?.cloud || applying) return;
+  showDialog({
+    title: "Stop syncing this folder?", symbol: "cloud", label: "Stop sync",
+    description: "Your local files and the project in Cloud will remain available.", fields: [],
+    submit: async () => {
+      workspace.project = await api.cloudDetach(project.id);
+      workspace.recent = workspace.recent.map(recent => recent.id === project.id ? workspace.project! : recent);
       clearTimeout(autoSyncTimer);
-      queueSync();
+      syncMessage = "";
+      syncError = false;
+      renderStatus();
     },
   });
 }
@@ -2298,7 +2394,7 @@ document.addEventListener("keydown", event => {
   buttons[next]?.focus();
   event.preventDefault();
 });
-el("cloud-button").addEventListener("click", () => run(() => sync(true)));
+el("cloud-button").addEventListener("click", () => run(openCloud));
 el("toggle-sidebar").addEventListener("click", () => showSidebar(main.classList.contains("sidebar-hidden")));
 el("search-project").addEventListener("click", () => openProjectSearch(false));
 outlineSection.open = localStorage.getItem("outline") === "open";
@@ -2560,7 +2656,7 @@ const commands: Record<string, () => void | Promise<unknown>> = {
   "source-view": () => showView("editor"), "split-view": () => showView("split"), "pdf-view": () => showView("preview"),
   "toggle-sidebar": () => showSidebar(main.classList.contains("sidebar-hidden")),
   "pdf-fit": () => preview.fit(), "reveal-pdf": () => revealPdf(), issues: toggleBuildPanel,
-  export: exportPdf, sync: () => sync(true),
+  export: exportPdf, cloud: openCloud, "cloud-link": openCloud, sync: () => sync(true),
 };
 const commandsInFocus = new Set([
   "focus-mode", "save", "format-document", "build", "sync", "close-tab", "save-close-tab", "reopen-tab", "next-tab", "previous-tab",

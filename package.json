@@ -14,7 +14,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc --noEmit && vite build && vite build --config vite.mcp.config.mjs",
+    "build": "tsc --noEmit && vite build && vite build --config vite.mcp.config.mjs && pnpm build:cloud",
+    "build:cloud": "vite build --config vite.cloud.config.mjs",
+    "cloud": "node server/start.mjs",
     "start": "pnpm build && electron .",
     "test": "node --test",
     "package": "pnpm build && electron-builder --publish never"
@@ -39,9 +41,12 @@
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "heroicons": "2.2.0",
+    "lib0": "^0.2.120",
     "pdfjs-dist": "^6.5.438",
     "typescript": "^6.0.0",
     "vite": "^8.4.0",
+    "y-codemirror.next": "^0.3.6",
+    "y-protocols": "^1.0.7",
     "zod": "^4.6.7"
   },
   "build": {
@@ -55,16 +60,25 @@
       "dist/**/*",
       "!dist/mcp",
       "!dist/mcp/**/*",
+      "!dist/cloud",
+      "!dist/cloud/**/*",
       "desktop/**/*",
       "!desktop/mcp.mjs",
+      "shared/**/*.mjs",
       "example/**/*",
       "package.json"
     ],
     "extraResources": [
-      { "from": "dist/mcp", "to": "mcp" }
+      {
+        "from": "dist/mcp",
+        "to": "mcp"
+      }
     ],
     "electronLanguages": [
       "en"
+    ],
+    "protocols": [
+      { "name": "Quire Cloud Link", "schemes": ["quire-cloud"] }
     ],
     "mac": {
       "category": "public.app-category.productivity",
@@ -109,5 +123,9 @@
         "tar.gz"
       ]
     }
+  },
+  "dependencies": {
+    "ws": "^8.23.1",
+    "yjs": "^13.6.33"
   }
 }

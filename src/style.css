@@ -1152,6 +1152,14 @@ dialog h2 { margin: 0; font-size: 22px; font-weight: 680; letter-spacing: -.036e
 
 /* Settings and project templates */
 dialog[data-variant=settings] { width: min(679px, calc(100% - 32px)); }
+dialog[data-variant=cloud-hub] { width: min(630px, calc(100% - 32px)); }
+.cloud-hub-account { margin: 0; color: var(--muted); font-size: 13px; }
+.cloud-hub-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.cloud-hub-projects { display: grid; gap: 5px; max-height: 36vh; overflow: auto; color: var(--muted); font-size: 12px; }
+.cloud-hub-project { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 7px; border: 1px solid var(--line); border-radius: 7px; }
+.cloud-hub-project > div { flex: 1; min-width: 125px; }
+.cloud-hub-project strong { display: block; overflow-wrap: anywhere; color: var(--ink); }
+.cloud-hub-project small { display: block; margin-top: 3px; color: var(--quiet); }
 dialog[data-variant=settings] .dialog-icon { display: none; }
 .settings-layout { display: grid; grid-template-columns: 138px minmax(0, 1fr); min-height: min(50vh, 370px); }
 .settings-layout nav { padding-right: 12px; display: grid; align-content: start; gap: 3px; }

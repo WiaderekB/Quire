@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from "electron";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -12,9 +12,8 @@ import { resolveShortcut, validateShortcuts } from "./shortcuts.mjs";
 import { importTemplates, listTemplates, projectTemplate, removeTemplate } from "./template-library.mjs";
 import { isEditorFont } from "./editor-fonts.mjs";
 import { blankLineStyles, braceStyles, defaultFormatStyle, indentWidths } from "./latex-format.mjs";
-import {
-  cloneOverleaf, fetchOverleaf, integrateOverleaf, parseOverleafLink, pushOverleaf,
-} from "./overleaf.mjs";
+import { cloudPath, cloudProjectUrl, cloudScheme, isCloudId, parseCloudDeepLink, sessionCookie } from "../shared/cloud.mjs";
+import { CloudClient, CloudRequestError, downloadCloudProject, syncCloudMirror, writeCloudBaseline } from "./cloud.mjs";
 
 const appRoot = fileURLToPath(new URL("../", import.meta.url));
 const example = path.join(appRoot, "example");
@@ -33,11 +32,16 @@ let requestedClose = false;
 let requestedQuit = false;
 let focusMode = false;
 let focusFullscreen = false;
-const temporaryTokens = new Map();
 const projectWrites = new Map();
+const cloudWrites = new Map();
 const previews = new Map();
 const symbolIndexes = new Map();
 const projectLocations = new Set();
+let cloudClient;
+let cloudWindow;
+let pendingCloudLink;
+let syncingInactive = false;
+const cloudPartition = "memory:quire-cloud";
 
 app.setName("Quire");
 if (!app.isPackaged && process.env.QUIRE_DATA_DIR) app.setPath("userData", path.resolve(process.env.QUIRE_DATA_DIR));
@@ -45,6 +49,7 @@ protocol.registerSchemesAsPrivileged([{
   scheme: "quire",
   privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
 }]);
+app.on("open-url", (event, url) => { event.preventDefault(); receiveCloudLink(url); });
 
 function saveState() {
   const content = JSON.stringify(state, null, 2);
@@ -68,11 +73,8 @@ function getProject(id) {
 }
 
 function publicProject(project) {
-  const { connection, ...publicData } = project;
-  return {
-    ...publicData,
-    connection: connection ? { url: connection.url, web: connection.web, auto: connection.auto !== false } : null,
-  };
+  const { cloud, ...publicData } = project;
+  return { ...publicData, cloud: cloud ? { id: cloud.id, origin: cloud.origin } : null };
 }
 
 function recentProjects() {
@@ -215,45 +217,6 @@ async function syncMapping(id) {
   return { project, mapping: preview.mapping, preview };
 }
 
-async function setToken(project, token) {
-  if (typeof token !== "string" || !token.trim() || token.length > 1024) {
-    throw new Error("Enter a Git authentication token from Overleaf.");
-  }
-  const value = token.trim();
-  temporaryTokens.set(project.id, value);
-  delete project.connection.encryptedToken;
-  try {
-    if (!await safeStorage.isAsyncEncryptionAvailable()) return;
-    if (!isMac && ["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend())) return;
-    project.connection.encryptedToken = (await safeStorage.encryptStringAsync(value)).toString("base64");
-  } catch {
-    // Keep the token in memory when the system keyring is unavailable.
-  }
-}
-
-function connectionFor(id) {
-  const project = getProject(id);
-  if (!project.connection) throw new Error("Connect this project to Overleaf first.");
-  return project;
-}
-
-async function projectToken(project) {
-  const temporary = temporaryTokens.get(project.id);
-  if (temporary) return temporary;
-  try {
-    if (project.connection.encryptedToken && await safeStorage.isAsyncEncryptionAvailable()) {
-      const { result } = await safeStorage.decryptStringAsync(Buffer.from(project.connection.encryptedToken, "base64"));
-      if (result) {
-        temporaryTokens.set(project.id, result);
-        return result;
-      }
-    }
-  } catch {
-    // A changed or locked system keyring can require a new token.
-  }
-  throw new Error("Enter your Overleaf token in Connection settings.");
-}
-
 async function initialize() {
   const data = app.getPath("userData");
   await mkdir(data, { recursive: true });
@@ -266,6 +229,116 @@ async function initialize() {
     state = { active: null, projects: [] };
     await saveState();
   }
+  let modified = false;
+  for (const project of state.projects) {
+    if (Object.hasOwn(project, "connection")) {
+      delete project.connection;
+      modified = true;
+    }
+  }
+  if (modified) await saveState();
+  const account = state.cloudAccount;
+  if (account?.encryptedToken && account.expires > Date.now()) {
+    try {
+      const { result } = await safeStorage.decryptStringAsync(Buffer.from(account.encryptedToken, "base64"));
+      if (result) cloudClient = new CloudClient(account.origin, result);
+    } catch { /* A locked keyring requires a fresh sign-in. */ }
+  }
+}
+
+function requireCloud(project) {
+  const account = state.cloudAccount;
+  if (!cloudClient || account?.expires <= Date.now() || (project && (
+    project.cloud?.origin !== account?.origin || project.cloud?.userId !== account?.profile.id
+  ))) throw new CloudRequestError(401, "Sign in to the Quire Cloud account for this folder.");
+  return cloudClient;
+}
+
+function cloudBaseline(project) {
+  return path.join(app.getPath("userData"), "Cloud sync", project.id + ".json");
+}
+
+async function syncMirror(project) {
+  if (!project.cloud) throw new Error("Add this folder to Quire Cloud first.");
+  const client = requireCloud(project);
+  const current = cloudWrites.get(project.id);
+  if (current) return current;
+  const sync = syncCloudMirror(client, project, cloudBaseline(project));
+  cloudWrites.set(project.id, sync);
+  return sync.finally(() => cloudWrites.delete(project.id));
+}
+
+async function syncInactiveProjects() {
+  if (!cloudClient || syncingInactive || requestedQuit) return;
+  syncingInactive = true;
+  try {
+    for (const project of state.projects) {
+      if (!project.cloud || (window && project.id === state.active) || projectWrites.has(project.id)) continue;
+      try { await syncMirror(project); } catch { /* The active folder reports sync errors when opened. */ }
+    }
+  } finally {
+    syncingInactive = false;
+  }
+}
+
+async function startCloudWindow(project, file) {
+  const client = requireCloud();
+  if (project !== undefined && !isCloudId(project)) throw new Error("Choose a cloud project.");
+  if (file !== undefined) file = cloudPath(file);
+  const href = cloudProjectUrl(client.origin, project, file, true);
+  const partition = session.fromPartition(cloudPartition);
+  partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  partition.setPermissionCheckHandler(() => false);
+  await partition.cookies.set({
+    url: client.origin, name: sessionCookie, value: client.token, path: "/",
+    httpOnly: true, secure: client.origin.startsWith("https:"), sameSite: "strict",
+  });
+  if (!cloudWindow || cloudWindow.isDestroyed()) {
+    cloudWindow = new BrowserWindow({
+      title: "Quire Cloud", width: 1240, height: 840, minWidth: 720, minHeight: 560,
+      backgroundColor: windowBackground(),
+      webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    cloudWindow.setAutoHideMenuBar(true);
+    cloudWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    const safeNavigation = (event, url) => {
+      try {
+        if (new URL(event.url ?? url).origin === cloudClient?.origin) return;
+      } catch { /* Block unknown targets. */ }
+      event.preventDefault();
+    };
+    cloudWindow.webContents.on("will-navigate", safeNavigation);
+    cloudWindow.webContents.on("will-redirect", safeNavigation);
+    cloudWindow.on("closed", () => { cloudWindow = undefined; });
+  }
+  if (cloudWindow.isMinimized()) cloudWindow.restore();
+  cloudWindow.show();
+  cloudWindow.focus();
+  await cloudWindow.loadURL(href);
+}
+
+function receiveCloudLink(input) {
+  const link = parseCloudDeepLink(input);
+  if (!link) return;
+  pendingCloudLink = link;
+  if (state && app.isReady()) deliverCloudLink();
+}
+
+function deliverCloudLink() {
+  const link = pendingCloudLink;
+  if (!link) return;
+  if (cloudClient?.origin === link.origin && state.cloudAccount?.expires > Date.now()) {
+    pendingCloudLink = undefined;
+    void startCloudWindow(link.project, link.file).catch(error => {
+      dialog.showErrorBox("Quire Cloud", error.message);
+    });
+  } else if (!window) {
+    createWindow();
+  } else if (!window.webContents.isLoadingMainFrame()) {
+    window.show();
+    window.focus();
+    window.webContents.send("quire:command", "cloud-link");
+  }
 }
 
 function isFullscreen() {
@@ -277,6 +350,109 @@ function reportFullscreen(active = isFullscreen()) {
 }
 
 const actions = {
+  cloudInfo() {
+    const account = state.cloudAccount;
+    return {
+      origin: account?.origin ?? "",
+      account: cloudClient && account?.expires > Date.now() ? account.profile : null,
+      email: account?.profile.email ?? "",
+    };
+  },
+  async cloudSignIn(origin, email, password) {
+    if (typeof email !== "string" || email.length > 254 || typeof password !== "string" || password.length > 128) {
+      throw new Error("Enter your Quire Cloud email and password.");
+    }
+    const next = new CloudClient(origin);
+    const { account, expires } = await next.signIn(email, password);
+    const configuration = { origin: next.origin, profile: account, expires };
+    try {
+      if (await safeStorage.isAsyncEncryptionAvailable() &&
+          (isMac || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()))) {
+        configuration.encryptedToken = (await safeStorage.encryptStringAsync(next.token)).toString("base64");
+      }
+    } catch { /* The session can still be used while Quire is open. */ }
+    const previous = cloudClient;
+    cloudClient = next;
+    state.cloudAccount = configuration;
+    await saveState();
+    cloudWindow?.close();
+    if (previous) {
+      await session.fromPartition(cloudPartition).cookies.remove(previous.origin, sessionCookie);
+      void previous.request("session", { method: "DELETE" }).catch(() => {});
+    }
+    deliverCloudLink();
+    return account;
+  },
+  async cloudSignOut() {
+    const previous = cloudClient;
+    cloudClient = undefined;
+    if (state.cloudAccount) {
+      delete state.cloudAccount.encryptedToken;
+      state.cloudAccount.expires = 0;
+      await saveState();
+    }
+    cloudWindow?.close();
+    if (previous) {
+      await session.fromPartition(cloudPartition).cookies.remove(previous.origin, sessionCookie);
+      void previous.request("session", { method: "DELETE" }).catch(() => {});
+    }
+  },
+  cloudPendingLink() {
+    const link = pendingCloudLink;
+    pendingCloudLink = undefined;
+    return link ?? null;
+  },
+  async cloudProjects() {
+    const client = requireCloud();
+    const [account, projects] = await Promise.all([client.account(), client.projects()]);
+    return { account, projects };
+  },
+  cloudOpen: startCloudWindow,
+  async cloudUpload(id) {
+    const project = getProject(id);
+    const client = requireCloud();
+    if (!project.cloud) {
+      await serialize(id, async () => {
+        if (project.cloud) return;
+        const created = await client.create(project.name);
+        const configuration = state.cloudAccount;
+        if (client !== cloudClient) throw new CloudRequestError(401, "The Quire Cloud account changed.");
+        project.cloud = { id: created.id, origin: configuration.origin, userId: configuration.profile.id };
+        await saveState();
+      });
+    }
+    return publicProject(project);
+  },
+  async cloudDownload(id, name, location, mirror) {
+    const client = requireCloud();
+    const parent = projectLocation(location);
+    const account = state.cloudAccount;
+    const existing = mirror && state.projects.find(project => project.cloud?.id === id &&
+      project.cloud.origin === account.origin && project.cloud.userId === account.profile.id);
+    if (existing) return activate(existing);
+    const manifest = await client.project(id);
+    if (mirror && manifest.role === "viewer") throw new Error("Choose Download a copy for a view-only project.");
+    let baseline;
+    const root = await createProjectDirectory(parent, validateName(name), async stage => {
+      baseline = await downloadCloudProject(client, manifest, stage);
+    });
+    const project = { id: randomUUID(), name: validateName(name), root, main: manifest.main, engine: "pdflatex" };
+    if (mirror) {
+      project.cloud = { id, origin: account.origin, userId: account.profile.id };
+      await writeCloudBaseline(cloudBaseline(project), baseline);
+    }
+    return activate(project, parent);
+  },
+  async cloudDetach(id) {
+    const project = getProject(id);
+    await cloudWrites.get(id)?.catch(() => {});
+    return serialize(id, async () => {
+      delete project.cloud;
+      await saveState();
+      return publicProject(project);
+    });
+  },
+  cloudSync(id) { return syncMirror(getProject(id)); },
   setFocusMode(active) {
     if (typeof active !== "boolean") throw new TypeError("Choose a valid focus mode.");
     if (!window || focusMode === active) return;
@@ -402,33 +578,6 @@ const actions = {
     });
     return activate({ id: randomUUID(), name, root, main: "main.tex", engine: "pdflatex" }, location);
   },
-  async connect(link, token, value, parent) {
-    const remote = parseOverleafLink(link);
-    if (state.projects.some(project => project.connection?.url === remote.url)) {
-      throw new Error("This project is already connected. Open it from Recent projects.");
-    }
-    const name = validateName(value);
-    const location = projectLocation(parent);
-    const id = randomUUID();
-    const project = { id, name, root: "", main: null, engine: "pdflatex", connection: remote };
-    await setToken(project, token);
-    try {
-      project.root = await createProjectDirectory(location, name, async staging => {
-        project.connection.branch = await cloneOverleaf(location, staging, remote.url, await projectToken(project));
-      });
-      return await activate(project, location);
-    } catch (error) {
-      temporaryTokens.delete(id);
-      throw error;
-    }
-  },
-  async configureConnection(id, token, auto) {
-    const project = connectionFor(id);
-    if (token) await setToken(project, token);
-    project.connection.auto = auto === true;
-    await saveState();
-    return publicProject(project);
-  },
   async reveal(id, relative) {
     const project = getProject(id);
     if (relative) {
@@ -437,9 +586,6 @@ const actions = {
       const error = await shell.openPath(project.root);
       if (error) throw new Error(error);
     }
-  },
-  async openOverleaf(id) {
-    await shell.openExternal(connectionFor(id).connection.web);
   },
   async refresh(id) {
     const project = getProject(id);
@@ -525,7 +671,7 @@ const actions = {
     const project = getProject(id);
     const choice = await dialog.showMessageBox(window, {
       type: "warning", title: "Move to Trash", message: `Move “${path.basename(relative)}” to Trash?`,
-      detail: project.connection ? "After synchronization, this item will also be removed from the Overleaf project." : "",
+      detail: project.cloud ? "Quire Cloud will synchronize this removal. File versions remain in Cloud history." : "",
       buttons: ["Cancel", "Move to Trash"], defaultId: 0, cancelId: 0, noLink: true,
     });
     if (choice.response !== 1) return null;
@@ -570,18 +716,6 @@ const actions = {
       throw error;
     }
     return publicProject(project);
-  },
-  async fetch(id) {
-    const project = connectionFor(id);
-    return fetchOverleaf(project.root, project.connection, await projectToken(project));
-  },
-  integrate(id) {
-    const project = connectionFor(id);
-    return serialize(id, () => integrateOverleaf(project.root, project.connection));
-  },
-  async push(id) {
-    const project = connectionFor(id);
-    return pushOverleaf(project.root, project.connection, await projectToken(project));
   },
   async build(id) {
     const project = getProject(id);
@@ -668,7 +802,8 @@ function configureMenu() {
       command("Go to Line…", "goto-line"),
       command("Insert LaTeX Block…", "insert-block"),
       command("Reveal Source in PDF", "reveal-pdf"),
-      command("Sync Overleaf", "sync"),
+      command("Quire Cloud…", "cloud"),
+      command("Sync with Quire Cloud", "sync"),
       ...(isMac ? [] : [command("Settings…", "settings")]),
       { type: "separator" },
       command("Close Tab", "close-tab"),
@@ -717,7 +852,7 @@ function createWindow() {
   if (!isMac) window.setAutoHideMenuBar(true);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", event => event.preventDefault());
-  window.webContents.on("did-finish-load", () => reportFullscreen());
+  window.webContents.on("did-finish-load", () => { reportFullscreen(); deliverCloudLink(); });
   window.on("enter-full-screen", () => reportFullscreen(true));
   window.on("leave-full-screen", () => {
     reportFullscreen(false);
@@ -740,7 +875,12 @@ function createWindow() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", () => window?.focus());
+  app.on("second-instance", (_event, args) => {
+    const link = args.find(part => part.startsWith(cloudScheme + ":"));
+    if (link) receiveCloudLink(link);
+    else if (window) window.focus();
+    else if (app.isReady()) createWindow();
+  });
   app.on("before-quit", () => { requestedQuit = true; });
   app.whenReady().then(async () => {
     protocol.handle("quire", request => {
@@ -767,7 +907,10 @@ else {
       });
     }
     configureMenu();
+    if (app.isPackaged) app.setAsDefaultProtocolClient(cloudScheme);
+    if (!pendingCloudLink) pendingCloudLink = parseCloudDeepLink(process.argv.find(part => part.startsWith(cloudScheme + ":")));
     createWindow();
+    setInterval(() => { void syncInactiveProjects(); }, 30_000).unref();
     app.on("activate", () => { if (!window) createWindow(); });
   }).catch(error => {
     dialog.showErrorBox("Quire couldn’t start", error.message);

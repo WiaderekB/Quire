@@ -1,0 +1,14 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!cloud.html
+!vite.cloud.config.mjs
+!src
+!src/**
+!desktop
+!desktop/**
+!shared
+!shared/**
+!server
+!server/**

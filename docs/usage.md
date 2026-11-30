@@ -57,27 +57,23 @@ If an external edit prevents saving, choose **Recover edits…** to save your dr
 | Save PDF | ⌘ Shift S | Ctrl Shift S |
 | Reveal source in PDF | ⌘ Option Return | Ctrl Alt Enter |
 | Build Issues | ⌘ Shift M | Ctrl Shift M |
-| Sync Overleaf | ⌘ Shift R | Ctrl Shift R |
+| Sync with Quire Cloud | ⌘ Shift R | Ctrl Shift R |
 
-## Connect an Overleaf project
+## Work with Quire Cloud
 
-1. In the Overleaf project, find **Integrations → Git** and confirm you have Git access. Create a Git authentication token in Overleaf Account Settings.
-2. In Quire, choose **Connect Overleaf**. Enter a project name, pick a location for the local project folder, and enter the HTTPS project or Git URL and your token.
-3. Edit as usual. **Saved locally** confirms the source is on disk. **Synced with Overleaf** confirms the cloud sync completed. Quire syncs automatically after edits settle and checks for incoming changes while the project is open. Use **Sync Overleaf** to sync immediately or turn automatic sync off in **Connection settings**.
+Use **Cloud** to sign in with the server address and the same account you use in your browser. This is optional for local editing.
 
-Git is required for Overleaf connections. Overleaf Cloud requires premium Git access. A self-hosted Overleaf Server Pro installation needs Git Bridge enabled. The connection uses the original project and supports both current and legacy default branch names. [Overleaf Git integration](https://docs.overleaf.com/integrations-and-add-ons/git-integration-and-github-synchronization/git-integration), [authentication tokens](https://docs.overleaf.com/integrations-and-add-ons/git-integration-and-github-synchronization/git-integration/git-integration-authentication-tokens), [Server Pro Git Bridge](https://docs.overleaf.com/on-premises/configuration/overleaf-toolkit/server-pro-only-configuration/git-integration).
+- Choose **Open online** to edit the cloud project with collaborators. **Share** grants edit or view access to existing accounts. **History** shows file versions and their authors, with preview, download, and restore actions.
+- Choose **Local copy → Keep this folder in sync** for a two-way copy in a folder you choose. **Download a copy** creates an independent local project.
+- Open a local project and choose **Add this folder to Cloud…** from its menu to begin syncing. **Synced with Quire Cloud** confirms the latest sync. The project menu offers **Sync now** and **Stop syncing this folder…**.
 
-Quire keeps editing and saving to disk when Overleaf is unreachable. If edits overlap, Quire stops the sync with both versions preserved. Use **Show project folder** in the project menu to open the clone and resolve the conflict with Git before retrying sync. Quire uses the system keyring for persistent token storage when available. In other sessions, enter the token again in **Connection settings**.
-
-Automatic sync retries temporary connection failures. It syncs changes to already tracked files and adds visible project files that Git does not ignore. New hidden files, generated LaTeX files, and symbolic links stay local. Project configuration files such as `.gitignore` and `.latexmkrc` can be added.
-
-Quire's own hosted service is planned for a later version.
+With a synced folder, changes save to disk first. Quire retries sync after network failures. When independent edits overlap, Quire keeps the local file as a conflict copy and places the cloud revision at the original path. File and folder name collisions require you to choose a new name. Use the online editor for simultaneous editing of a single source file. [Quire Cloud setup and storage](cloud.md)
 
 ## Connect an AI client over MCP
 
 Install Node.js 24. Open a project, then choose **Settings → MCP for AI → Copy configuration**. Add the entry to the MCP configuration in your AI client. If the client cannot find `node`, set its command to the absolute path to the Node.js executable.
 
-The configuration starts a local stdio server for the selected folder. It lets the client list visible source files and read line ranges. Check **Allow source edits** before copying the configuration to also enable revision-checked text replacements. The server edits local files. Return to the Quire window to refresh the open file, then use the usual sync controls for an Overleaf project.
+The configuration starts a local stdio server for the selected folder. It lets the client list visible source files and read line ranges. Check **Allow source edits** before copying the configuration to also enable revision-checked text replacements. The server edits local files. Return to the Quire window to refresh the open file. Synced folders upload these changes through Quire Cloud.
 
 Any compatible client can also launch the standalone server with this command.
 

@@ -4,7 +4,7 @@ Audyt objął otwieranie i tworzenie projektów, nawigację po plikach, wyszukiw
 
 | Obszar | Problem | Zmiana |
 | --- | --- | --- |
-| Start i powrót do pracy | Projekty ostatnio używane były schowane w menu. Akcja połączenia z Overleaf zajmowała miejsce w lokalnym projekcie. | Ekran startowy pokazuje ostatnie projekty, gdy są dostępne. Połączenie jest dostępne w menu projektu i Quick Open. Przycisk synchronizacji pojawia się w połączonym projekcie. |
+| Start i powrót do pracy | Projekty ostatnio używane były schowane w menu. | Ekran startowy pokazuje ostatnie projekty. Przycisk **Cloud** prowadzi do projektów w chmurze, a menu projektu zawiera akcje synchronizacji lokalnego folderu. |
 | Pliki i konspekt | Zmiana widoku bocznego chowała pliki. Utworzenie folderu wymagało menu. | Drzewo plików ma własny nagłówek z akcjami. Rozwijany konspekt jest pod drzewem. Strzałki sterują drzewem, a F2 otwiera zmianę nazwy. |
 | Karty i polecenia | Przy wielu kartach część nazw znikała poza paskiem. Quick Open pokazywał polecenia wymagające otwartego projektu już na ekranie startowym. | Lista otwartych kart pokazuje pełne ścieżki. Obsługuje strzałki, Home, End i Escape. Quick Open uwzględnia stan projektu i edytora. |
 | Wyszukiwanie | Wyniki zajmowały wąski panel i rozszerzały go kosztem edytora. | Wyszukiwanie otwiera osobne okno z wynikami pogrupowanymi według pliku oraz filtrami wielkości liter i całych słów. Można je otworzyć nawet przy schowanym panelu bocznym. |

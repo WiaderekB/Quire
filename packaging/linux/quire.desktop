@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Quire
+Comment=LaTeX editor and Quire Cloud
+Exec=/opt/Quire/quire %u
+Icon=applications-office
+Terminal=false
+Categories=Office;
+MimeType=x-scheme-handler/quire-cloud;

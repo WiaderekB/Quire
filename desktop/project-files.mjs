@@ -1,12 +1,12 @@
 import { constants } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
-import { isSyncPath } from "./files.mjs";
+import { isVisibleName } from "./files.mjs";
 
 export function validProjectName(name) {
   return typeof name === "string" && name.trim() === name && name.length > 0 &&
     name.length <= 255 && !name.startsWith(".") && name.toLowerCase() !== "node_modules" &&
-    !/[\\/:\u0000-\u001f]/.test(name) && isSyncPath(name);
+    !/[\\/:\u0000-\u001f]/.test(name) && isVisibleName(name);
 }
 
 export async function createProjectDirectory(location, name, populate) {

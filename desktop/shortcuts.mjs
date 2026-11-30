@@ -22,9 +22,9 @@ export const shortcutGroups = [
     ["save", "Save source"], ["format-document", "Format document"], ["find", "Find in file"], ["project-search", "Search project"], ["goto-line", "Go to line"],
     ["insert-block", "Insert LaTeX block"], ["reveal-pdf", "Reveal source in PDF"],
   ]],
-  ["PDF and Overleaf", [
+  ["PDF and Cloud", [
     ["build", "Compile"], ["issues", "Build issues"], ["export", "Save PDF"], ["pdf-fit", "Fit PDF page"],
-    ["source-view", "Source view"], ["split-view", "Split view"], ["pdf-view", "PDF view"], ["sync", "Sync Overleaf"],
+    ["source-view", "Source view"], ["split-view", "Split view"], ["pdf-view", "PDF view"], ["sync", "Sync with Quire Cloud"],
   ]],
 ];
 

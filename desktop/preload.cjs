@@ -1,17 +1,19 @@
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const actions = [
-  "start", "openFolder", "selectProject", "newProject", "connect", "configureConnection",
+  "start", "openFolder", "selectProject", "newProject",
   "projectLocation", "chooseProjectLocation", "listTemplates", "importTemplates", "removeTemplate",
-  "openOverleaf", "reveal", "refresh", "read", "save", "recoverSource", "createFile", "configureBuild",
-  "fetch", "integrate", "push", "build", "exportPdf", "savePreferences", "copyMcpConfig", "close",
+  "reveal", "refresh", "read", "save", "recoverSource", "createFile", "configureBuild",
+  "build", "exportPdf", "savePreferences", "copyMcpConfig", "close",
+  "cloudInfo", "cloudSignIn", "cloudSignOut", "cloudPendingLink", "cloudProjects", "cloudOpen",
+  "cloudUpload", "cloudDownload", "cloudDetach", "cloudSync",
   "searchProject", "projectSymbols", "syncToPdf", "syncToSource", "captureShortcuts",
   "moveEntry", "trashEntry", "importFiles", "createFolder", "setFocusMode",
 ];
 async function invoke(action, ...args) {
   const result = await ipcRenderer.invoke(`quire:${action}`, ...args);
   // Structured clone preserves Error.message, but drops custom properties.
-  if (!result.ok && result.code === "SYNC_RETRY") return Promise.reject({ message: result.error, code: result.code });
+  if (!result.ok && result.code?.startsWith("CLOUD_")) return Promise.reject({ message: result.error, code: result.code });
   if (!result.ok) throw new Error(result.error);
   return result.value;
 }

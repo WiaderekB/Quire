@@ -45,3 +45,17 @@ jobs:
         shell: bash
         run: |
           QUIRE_MCP_TEST_SERVER="$PWD/dist/mcp/quire-mcp.mjs" node --test test/mcp.test.mjs
+
+      - name: Build and smoke-test Quire Cloud
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          docker compose config --quiet
+          docker build --tag quire-cloud:ci .
+          container=$(docker run -d -p 127.0.0.1::8787 \
+            -e QUIRE_ADMIN_EMAIL=admin@example.test \
+            -e QUIRE_ADMIN_PASSWORD=cloud-test-passphrase quire-cloud:ci)
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          address=$(docker port "$container" 8787/tcp)
+          curl --retry 8 --retry-connrefused --fail --silent "http://$address/api/health"
+          curl --fail --silent "http://$address/" | rg -q 'Quire Cloud'

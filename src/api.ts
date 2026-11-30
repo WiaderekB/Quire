@@ -3,6 +3,7 @@ import type { Template } from "../desktop/templates.mjs";
 import type { Heading, SourceLocation, SymbolLocation } from "../desktop/latex-symbols.mjs";
 import { defaultFormatStyle } from "../desktop/latex-format.mjs";
 import type { FormatOptions } from "../desktop/latex-format.mjs";
+import type { CloudAccount, CloudLink, CloudProject } from "../shared/cloud.mjs";
 
 export type Engine = "pdflatex" | "xelatex" | "lualatex";
 export type Project = {
@@ -11,7 +12,7 @@ export type Project = {
   root: string;
   main: string | null;
   engine: Engine;
-  connection: { url: string; web: string; auto: boolean } | null;
+  cloud: { id: string; origin: string } | null;
 };
 export type ProjectFile = { path: string; editable: boolean; stamp: string };
 export type Workspace = {
@@ -68,9 +69,16 @@ export interface QuireApi {
   dropTemplates(files: File[]): Promise<ImportedTemplates>;
   removeTemplate(id: string): Promise<boolean>;
   newProject(details: { name: string; location: string; template: string }): Promise<Workspace>;
-  connect(link: string, token: string, name: string, location: string): Promise<Workspace>;
-  configureConnection(id: string, token: string, auto: boolean): Promise<Project>;
-  openOverleaf(id: string): Promise<void>;
+  cloudInfo(): Promise<{ origin: string; email: string; account: CloudAccount | null }>;
+  cloudSignIn(origin: string, email: string, password: string): Promise<CloudAccount>;
+  cloudSignOut(): Promise<void>;
+  cloudPendingLink(): Promise<CloudLink | null>;
+  cloudProjects(): Promise<{ account: CloudAccount; projects: CloudProject[] }>;
+  cloudOpen(project?: string, file?: string): Promise<void>;
+  cloudUpload(id: string): Promise<Project>;
+  cloudDownload(id: string, name: string, location: string, mirror: boolean): Promise<Workspace>;
+  cloudDetach(id: string): Promise<Project>;
+  cloudSync(id: string): Promise<{ incoming: boolean; conflicts: string[]; skipped: string[]; retry: boolean }>;
   reveal(id: string, relative?: string): Promise<void>;
   refresh(id: string): Promise<Workspace>;
   projectSymbols(id: string): Promise<ProjectSymbols>;
@@ -85,9 +93,6 @@ export interface QuireApi {
   importFiles(id: string, folder: string): Promise<ImportedFiles | null>;
   dropFiles(id: string | undefined, folder: string, files: File[]): Promise<DropResult | null>;
   configureBuild(id: string, relative: string, engine: Engine): Promise<Project>;
-  fetch(id: string): Promise<void>;
-  integrate(id: string): Promise<{ conflicts: string[]; changed: boolean; needsPush: boolean }>;
-  push(id: string): Promise<void>;
   build(id: string): Promise<BuildResult>;
   syncToPdf(id: string, relative: string, line: number, column: number): Promise<PdfLocation | null>;
   syncToSource(id: string, page: number, x: number, y: number): Promise<SourceLocation | null>;

@@ -47,7 +47,7 @@ function appearanceChoices(current: Appearance) {
 
 export function settingsView(
   preferences: Preferences,
-  options: { section?: string; mac: boolean; mcp?: () => void; connection?: () => void; capture: (active: boolean) => void },
+  options: { section?: string; mac: boolean; mcp?: () => void; cloud?: () => void; capture: (active: boolean) => void },
 ) {
   const root = document.createElement("div");
   root.className = "settings-layout";
@@ -241,7 +241,7 @@ export function settingsView(
   });
   category("shortcuts", "Shortcuts", "list", [keyStatus, shortcuts, reset]);
 
-  const integrations = ([["MCP for AI", options.mcp], ["Overleaf connection", options.connection]] as const)
+  const integrations = ([["MCP for AI", options.mcp], ["Quire Cloud", options.cloud]] as const)
     .flatMap(([title, callback]) => {
       if (!callback) return [];
       const button = document.createElement("button");

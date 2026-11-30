@@ -106,13 +106,14 @@ let vimBinding: Extension | undefined;
 let vimLoading: Promise<void> | undefined;
 let vimAdapter: typeof import("@replit/codemirror-vim").getCM | undefined;
 
-type EditorFeatures = {
+export type EditorFeatures = {
   files: () => string[];
   symbols: () => ProjectSymbols;
   command: (name: "save" | "save-close-tab" | "close-tab" | "next-tab" | "previous-tab") => void;
   syncToPdf: (view: EditorView, position: number) => void;
   definition: (kind: "labels" | "citations", key: string) => void;
   findOptions: (view: EditorView) => void;
+  collaboration?: Extension;
 };
 const handlers = new WeakMap<EditorView, EditorFeatures>();
 export async function prepareEditor(preferences: Preferences) {
@@ -229,11 +230,11 @@ export function createEditor(
     state: previousState ?? EditorState.create({
       doc: text,
       extensions: [
-        history(), drawSelection(), highlightSpecialChars(), EditorState.allowMultipleSelections.of(true),
+        features.collaboration ?? history(), drawSelection(), highlightSpecialChars(), EditorState.allowMultipleSelections.of(true),
         bracketMatching(), highlightSelectionMatches(), fileSearch(features.findOptions),
         rectangularSelection({ eventFilter: event => event.altKey && event.shiftKey }),
         EditorView.contentAttributes.of({ "aria-label": file, spellcheck: "false", autocapitalize: "off" }),
-        EditorState.lineSeparator.of(text.includes("\r\n") ? "\r\n" : "\n"),
+        EditorState.lineSeparator.of(!features.collaboration && text.includes("\r\n") ? "\r\n" : "\n"),
         editorOptions.of(editorExtensions(preferences)),
         inputMode.of(preferences.vimMode ? vimBinding ?? [] : []),
         editability.of(EditorState.readOnly.of(false)),
