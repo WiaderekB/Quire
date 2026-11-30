@@ -61,10 +61,10 @@ If an external edit prevents saving, choose **Recover edits…** to save your dr
 
 ## Work with Quire Cloud
 
-Use **Cloud** to sign in with the server address and the same account you use in your browser. This is optional for local editing.
+Open **Quire Cloud** and enter your server address. Choose **Continue in browser**, match the short code and approve the desktop connection. You can also use your email and password.
 
-- Choose **Open online** to edit the cloud project with collaborators. **Share** grants edit or view access to existing accounts. **History** shows file versions and their authors, with preview, download, and restore actions.
-- Choose **Local copy → Keep this folder in sync** for a two-way copy in a folder you choose. **Download a copy** creates an independent local project.
+- Choose **Open in Quire** from the browser, then **Edit on server** to work in the full desktop editor with live collaboration and local PDF compilation. In Quire Cloud, **Share** grants edit or view access, and **Version history** offers preview, download and restore actions.
+- Choose **Save a local copy** to pick a folder. **Keep this folder in sync** enables two-way sync. **Download a copy** creates an independent local project.
 - Open a local project and choose **Add this folder to Cloud…** from its menu to begin syncing. **Synced with Quire Cloud** confirms the latest sync. The project menu offers **Sync now** and **Stop syncing this folder…**.
 
 With a synced folder, changes save to disk first. Quire retries sync after network failures. When independent edits overlap, Quire keeps the local file as a conflict copy and places the cloud revision at the original path. File and folder name collisions require you to choose a new name. Use the online editor for simultaneous editing of a single source file. [Quire Cloud setup and storage](cloud.md)

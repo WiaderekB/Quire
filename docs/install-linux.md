@@ -11,7 +11,7 @@ AppArmor restricts user namespaces by default. Quire uses them to start its Chro
 Save the profile as `quire.apparmor` beside the verified archive. Run the following commands for a fresh installation. Set `archive` to the filename you downloaded. [Quire AppArmor profile](../packaging/linux/quire.apparmor)
 
 ```sh
-archive=Quire-0.4.0-linux-x64.tar.gz
+archive=Quire-0.5.0-linux-x64.tar.gz
 sudo apt install apparmor libgtk-3-0t64 libnss3 libasound2t64
 sudo mkdir -m 0755 /opt/Quire &&
   sudo tar -xzf "$archive" -C /opt/Quire --strip-components=1 --no-same-owner --no-same-permissions &&

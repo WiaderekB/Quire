@@ -10,15 +10,15 @@ A local-first LaTeX editor for macOS and Linux. Edit ordinary folders offline, p
 
 ## Download
 
-| Platform | 0.4.0 package |
+| Platform | 0.5.0 package |
 | --- | --- |
-| macOS, Apple Silicon and Intel | [Universal DMG](https://github.com/WiaderekB/Quire/releases/download/v0.4.0/Quire-0.4.0-mac-universal.dmg) |
-| Linux, Intel and AMD | [x64 archive](https://github.com/WiaderekB/Quire/releases/download/v0.4.0/Quire-0.4.0-linux-x64.tar.gz) |
-| Linux, 64-bit ARM | [ARM64 archive](https://github.com/WiaderekB/Quire/releases/download/v0.4.0/Quire-0.4.0-linux-arm64.tar.gz) |
+| macOS, Apple Silicon and Intel | [Universal DMG](https://github.com/WiaderekB/Quire/releases/download/v0.5.0/Quire-0.5.0-mac-universal.dmg) |
+| Linux, Intel and AMD | [x64 archive](https://github.com/WiaderekB/Quire/releases/download/v0.5.0/Quire-0.5.0-linux-x64.tar.gz) |
+| Linux, 64-bit ARM | [ARM64 archive](https://github.com/WiaderekB/Quire/releases/download/v0.5.0/Quire-0.5.0-linux-arm64.tar.gz) |
 
-Ready-to-upload packages are staged locally in `release/v0.4.0/`. Published builds are listed on GitHub Releases. [Build and release guide](docs/releasing.md)
+Published builds and checksums are listed on [GitHub Releases](https://github.com/WiaderekB/Quire/releases).
 
-On macOS, open the DMG and drag Quire into Applications. The developer build may require approval on first launch. [macOS installation guide](https://github.com/WiaderekB/Quire/releases/tag/v0.4.0)
+On macOS, open the DMG and drag Quire into Applications. The developer build may require approval on first launch. [macOS installation guide](https://github.com/WiaderekB/Quire/releases/tag/v0.5.0)
 
 Ubuntu 24.04 requires an AppArmor profile for the Chromium sandbox. [Linux installation guide](docs/install-linux.md)
 
@@ -30,7 +30,7 @@ Editing and autosave work offline. Install `latexmk` and the TeX packages your p
 - **Format.** Use **Settings → Formatter** to set a 2-, 4-, or 8-space indent, opening-brace placement for multiline LaTeX definitions, and blank lines in the preamble. Indentation applies to the open source when you save new style settings. Use **Format** in the editor, or turn on formatting after a pause in typing or on Save. The formatter preserves paragraph breaks and literal blocks. You can undo each formatting pass as one edit.
 - **Compile.** Choose pdfLaTeX, XeLaTeX, or LuaLaTeX. Jump directly from a build issue to the offending line. SyncTeX connects source and PDF in both directions, and automatic compilation keeps the preview current while you edit.
 - **Organize.** Create a named project in a folder you choose. Start with a blank document, a built-in class for an article, report, book, or letter, or import your own `.cls` files into the template library.
-- **Work together.** Sign in to **Cloud** using your server address. Open a project online to see collaborators' cursors and restore previous file versions. Add a local folder to Cloud or download a synced local copy to keep working offline. Quire Cloud is available in builds from the current source. [Host Quire Cloud](docs/cloud.md)
+- **Work together.** Connect Quire to your server using a short code in the browser. Edit online in the full desktop editor with collaborators' cursors and PDF preview, or keep a synced folder for offline work. Restore previous file versions from the project history. [Host Quire Cloud](docs/cloud.md)
 - **Connect an AI client.** Under **Settings → MCP for AI**, copy the local server configuration for a single project. The server requires Node.js 24 and provides read access by default. Enable source edits when you need them.
 
 <details>

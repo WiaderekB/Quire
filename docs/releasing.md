@@ -2,12 +2,12 @@
 
 ## Local release folders
 
-- `release/v0.4.0/` holds the current DMG, the two Linux archives, and their checksums.
-- `release/v0.3.0/` holds the previous staged release.
+- `release/v0.5.0/` holds the current DMG, the two Linux archives, and their checksums.
+- `release/v0.4.0/` and `release/v0.3.0/` hold earlier staged releases.
 - `release/build/` is the default output for new packaging runs.
 - `release/archive/` holds earlier packages and build output.
 
-The release binaries are ignored by Git. [0.4.0 release notes](releases/v0.4.0.md)
+The release binaries are ignored by Git. [0.5.0 release notes](releases/v0.5.0.md)
 
 ## Publish a release
 
