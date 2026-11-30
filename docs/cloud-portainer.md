@@ -21,8 +21,8 @@ In **Stacks → Add stack → Git repository**, use these values. [Add a Git sta
 | GitOps updates | On |
 | Mechanism | Polling |
 | Fetch interval | 5 minutes |
-| Re-pull image | On |
-| Force redeployment | Off |
+
+The digest changes with each published image. Docker Compose pulls the new digest when it is missing locally, so this setup works with Polling in Portainer Community Edition. [Docker Compose image pull policy](https://docs.docker.com/reference/compose-file/services/#pull_policy)
 
 Set these variables under **Environment variables** before deploying.
 
