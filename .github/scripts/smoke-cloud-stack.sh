@@ -19,6 +19,9 @@ password=cloud-test-passphrase
 printf 'services:\n  quire-cloud:\n    platform: %s\n' "$platform" > "$scratch/platform.yaml"
 compose=(docker compose --project-name "${name,,}" --file "$stack" --file "$scratch/platform.yaml")
 cleanup() {
+  if [[ $? != 0 ]]; then
+    "${compose[@]}" logs --no-color quire-cloud >&2 || true
+  fi
   "${compose[@]}" down >/dev/null 2>&1 || true
   docker volume rm "$QUIRE_DATA_VOLUME" >/dev/null 2>&1 || true
   rm -r "$scratch"
